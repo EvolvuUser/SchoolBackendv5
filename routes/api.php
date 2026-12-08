@@ -23,6 +23,7 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\StudentAchievementController;
 use App\Http\Controllers\StudentController;
+use App\Http\Controllers\StudentRemarkCommentController;
 use App\Http\Controllers\SubstituteTeacher;
 use App\Http\Controllers\TeacherDashboardController;
 use App\Http\Controllers\UserController;
@@ -796,6 +797,12 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('get_subject_alloted_to_teacher_by_class/{class_id}/{section_id}', [NewController::class, 'getSubjectAllotedToTeacherByClass']);
         Route::get('get_subjectbyclasssection/{class_id}/{section_id}', [NewController::class, 'getSubjectByClassSection']);
         Route::post('update_remarkforstudent/{remark_id}', [NewController::class, 'updateRemarkObservationForStudent']);
+        Route::post('student-remarks/{remark_id}/comments', [StudentRemarkCommentController::class, 'store'])
+            ->whereNumber('remark_id');
+        Route::get('student-remarks/{remark_id}/comments/{comment_id}/attachments/{attachment_id}', [StudentRemarkCommentController::class, 'download'])
+            ->whereNumber(['remark_id', 'comment_id'])
+            ->whereUuid('attachment_id')
+            ->name('student-remark-comments.attachments.download');
 
         // Api for the allot special role for students Dev Name - Manish Kumar Sharma 04-07-2025
         Route::post('save_allotspecialrole', [NewController::class, 'saveAllotSpecialRole']);
