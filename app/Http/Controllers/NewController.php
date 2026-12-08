@@ -7,6 +7,7 @@ use App\Http\Services\SmsService;
 use App\Http\Services\WhatsAppService;
 use App\Jobs\SendEventNotificationJob;
 use App\Jobs\SendOutstandingFeeSmsJob;
+use App\Models\RemarkCommentDetail;
 use App\Models\Student;
 use App\Models\Teacher;
 use Carbon\CarbonPeriod;
@@ -2999,8 +3000,15 @@ ORDER BY Z.t_remark_id DESC;");
                 ->get()
                 ->groupBy('remark_id');
 
+            $comments = in_array($user->role_id, ['P', 'S'], true)
+                ? collect()
+                : RemarkCommentDetail::whereIn('remark_id', $remarkIds)
+                    ->orderBy('comment_id')
+                    ->get()
+                    ->groupBy('remark_id');
+
             // Step 3: Attach multiple file URLs to each remark
-            $remarks->transform(function ($remark) use ($files, $codeigniter_app_url) {
+            $remarks->transform(function ($remark) use ($files, $comments, $codeigniter_app_url) {
                 $dateFolder = Carbon::parse($remark->remark_date)->format('Y-m-d');
 
                 $remark->files = collect($files[$remark->remark_id] ?? [])->map(function ($file) use ($remark, $codeigniter_app_url, $dateFolder) {
@@ -3010,6 +3018,9 @@ ORDER BY Z.t_remark_id DESC;");
                         'file_url' => $codeigniter_app_url . "uploads/remark/{$dateFolder}/{$remark->remark_id}/{$file->image_name}"
                     ];
                 });
+
+                $remark->comments = $comments->get($remark->remark_id, collect())
+                    ->map(fn (RemarkCommentDetail $comment) => $comment->toApiArray());
 
                 return $remark;
             });
@@ -3031,15 +3042,41 @@ ORDER BY Z.t_remark_id DESC;");
             $user = $this->authenticateUser();
             $customClaims = JWTAuth::getPayload()->get('academic_year');
 
-            $remark = DB::table('remark')->where('remark_id', $remark_id)->first();
+            if (in_array($user->role_id, ['P', 'S'], true)) {
+                return response()->json(['message' => 'Remark not found.', 'success' => false], 404);
+            }
 
-            if ($remark && $remark->publish === 'Y') {
-                DB::table('remark')->where('remark_id', $remark_id)->update([
-                    'isDelete' => 'Y'
-                ]);
-            } else {
+            $attachmentPaths = DB::transaction(function () use ($remark_id, $user, $customClaims) {
+                $query = DB::table('remark')
+                    ->where('remark_id', $remark_id)
+                    ->where('teacher_id', $user->reg_id)
+                    ->where('academic_yr', $customClaims);
+                $remark = (clone $query)->lockForUpdate()->first();
+
+                if (!$remark) {
+                    return [];
+                }
+
+                if ($remark->publish === 'Y') {
+                    $query->update(['isDelete' => 'Y']);
+
+                    return [];
+                }
+
+                $paths = RemarkCommentDetail::where('remark_id', $remark_id)
+                    ->get()
+                    ->flatMap(fn (RemarkCommentDetail $comment) => $comment->attachments)
+                    ->map(fn ($attachment) => RemarkCommentDetail::attachmentPath($attachment['attachment_id']))
+                    ->all();
+
                 DB::table('remark_detail')->where('remark_id', $remark_id)->delete();
-                DB::table('remark')->where('remark_id', $remark_id)->delete();
+                $query->delete();
+
+                return $paths;
+            });
+
+            if ($attachmentPaths) {
+                Storage::disk('local')->delete($attachmentPaths);
             }
 
             return response()->json([
@@ -3047,7 +3084,7 @@ ORDER BY Z.t_remark_id DESC;");
                 'message' => 'Remark deleted successfully!',
                 'success' => true
             ]);
-        } catch (Exception $e) {
+        } catch (\Exception $e) {
             \Log::error($e);
             return response()->json(['error' => 'An error occurred: ' . $e->getMessage()], 500);
         }
