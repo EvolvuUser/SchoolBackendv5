@@ -3,7 +3,6 @@
 namespace App\Http\Services;
 
 use App\Models\RemarkCommentDetail;
-use App\Models\User;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -24,9 +23,8 @@ class RemarkCommentWriter
         ];
     }
 
-    public function writeForRemarks(User $user, array $entries, Closure $resolveRemarks): array
+    public function writeForRemarks(string $authorId, array $entries, Closure $resolveRemarks): array
     {
-        $authorId = $user->getRawOriginal('user_id');
         $disk = Storage::disk('local');
         $storedPaths = [];
 

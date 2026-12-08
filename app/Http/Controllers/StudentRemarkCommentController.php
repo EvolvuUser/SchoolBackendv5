@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Services\RemarkCommentWriter;
 use App\Models\RemarkCommentDetail;
-use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,8 +17,9 @@ class StudentRemarkCommentController extends Controller
         $user = JWTAuth::parseToken()->authenticate();
         abort_if(JWTAuth::getPayload()->get('impersonation') === true, 403);
         $validated = $request->validate(RemarkCommentWriter::rules());
-        $remark = $this->accessibleRemark($remark_id, $user);
-        [$savedRemark] = $writer->writeForRemarks($user, $validated['comments'], function () use ($remark, $remark_id) {
+        $remark = $this->accessibleRemark($remark_id, $user->reg_id, $user->role_id);
+        $authorId = $user->getRawOriginal('user_id');
+        [$savedRemark] = $writer->writeForRemarks($authorId, $validated['comments'], function () use ($remark, $remark_id) {
             abort_unless($remark->lockForUpdate()->first(), 404);
 
             return [['remark_id' => $remark_id]];
@@ -35,7 +35,7 @@ class StudentRemarkCommentController extends Controller
     public function download(int $remark_id, int $comment_id, string $attachment_id)
     {
         $user = JWTAuth::parseToken()->authenticate();
-        abort_unless($this->accessibleRemark($remark_id, $user)->exists(), 404);
+        abort_unless($this->accessibleRemark($remark_id, $user->reg_id, $user->role_id)->exists(), 404);
 
         $comment = RemarkCommentDetail::where('remark_id', $remark_id)->findOrFail($comment_id);
         $attachment = collect($comment->attachments)->firstWhere('attachment_id', $attachment_id);
@@ -50,13 +50,13 @@ class StudentRemarkCommentController extends Controller
         ]);
     }
 
-    private function accessibleRemark(int $remarkId, User $user): Builder
+    private function accessibleRemark(int $remarkId, int $teacherId, string $roleId): Builder
     {
-        abort_if(in_array($user->role_id, ['P', 'S'], true), 404);
+        abort_if(in_array($roleId, ['P', 'S'], true), 404);
 
         return DB::table('remark')
             ->where('remark_id', $remarkId)
-            ->where('teacher_id', $user->reg_id)
+            ->where('teacher_id', $teacherId)
             ->where('academic_yr', JWTAuth::getPayload()->get('academic_year'))
             ->where('isDelete', 'N');
     }
