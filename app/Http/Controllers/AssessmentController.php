@@ -7946,10 +7946,15 @@ class AssessmentController extends Controller
         $finalSmIds = $subQuery->pluck('sm_id');
 
         // 4️⃣ Return subject names
-        $subjects = DB::table('subject_master')
-            ->whereIn('sm_id', $finalSmIds)
-            ->select('sm_id', 'name')
-            ->get();
+        $subjects = DB::table('subject_master as sm')
+            ->whereIn('sm.sm_id', $subQuery)
+            ->whereNotExists(function ($query) {
+                $query
+                    ->selectRaw('1')
+                    ->from('subjects_excluded_from_curriculum as excluded')
+                    ->whereColumn('excluded.sm_id', 'sm.sm_id');
+            })
+            ->get(['sm.sm_id', 'sm.name']);
 
         return response()->json([
             'status' => 200,

@@ -796,11 +796,14 @@ class StudentController extends Controller
         abort_if(!$academicYear, 422, 'An academic year is required in the token.');
 
         $students = DB::table('student as s')
-            ->join('user_master as account', 'account.reg_id', '=', 's.parent_id')
+            ->leftJoin('user_master as account', function ($join) {
+                $join
+                    ->on('account.reg_id', '=', 's.parent_id')
+                    ->where('account.role_id', '=', 'P')
+                    ->where('account.IsDelete', '=', 'N');
+            })
             ->join('class as c', 'c.class_id', '=', 's.class_id')
             ->join('section as sec', 'sec.section_id', '=', 's.section_id')
-            ->where('account.role_id', 'P')
-            ->where('account.IsDelete', 'N')
             ->where('s.IsDelete', 'N')
             ->where('s.academic_yr', $academicYear)
             ->orderBy('s.class_id')
