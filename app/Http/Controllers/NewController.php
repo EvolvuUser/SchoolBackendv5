@@ -2797,7 +2797,8 @@ ORDER BY Z.t_remark_id DESC;");
             }
 
             $studentIds = $request->student_id;
-            $remarks = $commentWriter->writeForRemarks($user, $comments, function () use ($studentIds, $remarkData) {
+            $authorId = $user->getRawOriginal('user_id');
+            $remarks = $commentWriter->writeForRemarks($authorId, $comments, function () use ($studentIds, $remarkData) {
                 $saved = [];
                 foreach ($studentIds as $studentId) {
                     $remarkId = DB::table('remark')->insertGetId($remarkData + ['student_id' => $studentId]);
