@@ -2226,6 +2226,12 @@ class ReportController extends Controller
     // Reports Lesson Plan detailed Report Dev Name - Manish Kumar Sharma 14-07-2025
     public function getLessonPlanDetailedReport(Request $request)
     {
+        $filters = Validator::make($request->query(), [
+            'class_id' => 'nullable|integer',
+            'section_id' => 'nullable|integer',
+            'subject_id' => 'nullable|integer',
+        ])->validate();
+
         try {
             $user = $this->authenticateUser();
             $academic_year = JWTAuth::getPayload()->get('academic_year');
@@ -2263,6 +2269,12 @@ class ReportController extends Controller
 
             if (!empty($month)) {
                 $query->whereRaw('MONTH(STR_TO_DATE(SUBSTRING_INDEX(lesson_plan.week_date, " / ", 1), "%d-%m-%Y")) = ?', [$month]);
+            }
+
+            foreach ($filters as $column => $id) {
+                if ($id !== null && $id !== '') {
+                    $query->where('lesson_plan.' . $column, $id);
+                }
             }
 
             $lessonPlans = $query->get();
