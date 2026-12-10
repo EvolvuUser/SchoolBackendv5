@@ -1241,6 +1241,7 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('/get_lesson_plan_details', [AssessmentController::class, 'getLessonPlanDetails']);
         Route::put('/update_lesson_plan/{unq_id}', [AssessmentController::class, 'updateLessonPlan']);
         Route::get('get_lesson_plan_by_unq_id/{unq_id}', [AssessmentController::class, 'getLessonPlanByUnqId']);
+        Route::get('get_lesson_plan_day_context', [TeacherDashboardController::class, 'getLessonPlanDayContext']);
         Route::get('get_subject_name/{sm_id}', [AssessmentController::class, 'getSubjectName']);
         Route::get('get_subsubject_name_by_chapterid/{chapter_id}', [AssessmentController::class, 'getSubSubjectNameByChapterId']);
 

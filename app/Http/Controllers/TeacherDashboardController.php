@@ -11,6 +11,7 @@ use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Tymon\JWTAuth\Exceptions\JWTException;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
@@ -414,6 +415,110 @@ class TeacherDashboardController extends Controller
     //         ], 500);
     //     }
     // }
+    public function getLessonPlanDayContext(Request $request)
+    {
+        $user = $this->authenticateUser();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        if ($user->role_id !== 'T' || !$user->reg_id) {
+            return response()->json(['message' => 'Teacher access required.'], 403);
+        }
+
+        $academicYear = JWTAuth::getPayload()->get('academic_year');
+        if (!$academicYear) {
+            return response()->json(['message' => 'Academic year is missing from the login session.'], 400);
+        }
+
+        $filters = $request->validate([
+            'date' => 'required|date_format:Y-m-d',
+            'class_id' => 'required|integer|min:1',
+            'section_id' => 'required|integer|min:1',
+        ]);
+        $date = $filters['date'];
+        $classId = (int) $filters['class_id'];
+        $sectionId = (int) $filters['section_id'];
+
+        $sectionExists = DB::table('section')
+            ->where('section_id', $sectionId)
+            ->where('class_id', $classId)
+            ->where('academic_yr', $academicYear)
+            ->exists();
+
+        if (!$sectionExists) {
+            throw ValidationException::withMessages([
+                'section_id' => 'The selected section does not belong to this class in the current academic year.',
+            ]);
+        }
+
+        $events = DB::table('events')
+            ->select('unq_id', 'title', 'event_desc', 'start_date', 'end_date', 'start_time', 'end_time')
+            ->distinct()
+            ->where('academic_yr', $academicYear)
+            ->where('isDelete', 'N')
+            ->where('publish', 'Y')
+            ->where('start_date', '<=', $date)
+            ->whereRaw('COALESCE(NULLIF(end_date, ?), start_date) >= ?', ['0000-00-00', $date])
+            ->where(function ($query) use ($classId) {
+                $query->where('class_id', $classId)
+                    ->orWhereRaw('FIND_IN_SET(?, login_type) > 0', ['T']);
+            })
+            ->orderBy('start_time')
+            ->orderBy('unq_id')
+            ->get();
+
+        $holidays = DB::table('holidaylist')
+            ->select('holiday_id', 'title', 'holiday_date', 'to_date')
+            ->where('academic_yr', $academicYear)
+            ->where('isDelete', 'N')
+            ->where('publish', 'Y')
+            ->where('holiday_date', '<=', $date)
+            ->whereRaw('COALESCE(NULLIF(to_date, ?), holiday_date) >= ?', ['0000-00-00', $date])
+            ->orderBy('holiday_id')
+            ->get();
+
+        $leaves = DB::table('leave_application as la')
+            ->leftJoin('leave_type_master as lt', 'lt.leave_type_id', '=', 'la.leave_type_id')
+            ->select('la.leave_app_id', 'la.leave_type_id', 'lt.name as leave_type', 'la.leave_start_date', 'la.leave_end_date', 'la.no_of_days')
+            ->where('la.academic_yr', $academicYear)
+            ->where('la.staff_id', $user->reg_id)
+            ->where('la.status', 'P')
+            ->where('la.leave_start_date', '<=', $date)
+            ->where('la.leave_end_date', '>=', $date)
+            ->orderBy('la.leave_app_id')
+            ->get();
+
+        $exams = DB::table('exam_timetable_details as etd')
+            ->join('exam_timetable as et', 'et.exam_tt_id', '=', 'etd.exam_tt_id')
+            ->join('exam as e', 'e.exam_id', '=', 'et.exam_id')
+            ->select('et.exam_tt_id', 'e.exam_id', 'e.name as exam_name', 'et.description', 'etd.date', 'etd.subject_rc_id')
+            ->where('et.academic_yr', $academicYear)
+            ->where('et.class_id', $classId)
+            ->where('et.publish', 'Y')
+            ->where('etd.date', $date)
+            ->whereNotIn('etd.subject_rc_id', ['', '0'])
+            ->where('etd.study_leave', '!=', 'Y')
+            ->orderBy('et.exam_tt_id')
+            ->get();
+
+        return response()->json([
+            'status' => 200,
+            'success' => true,
+            'message' => 'Lesson plan day context fetched successfully.',
+            'data' => [
+                'date' => $date,
+                'class_id' => $classId,
+                'section_id' => $sectionId,
+                'reg_id' => (int) $user->reg_id,
+                'events' => $events,
+                'holidays' => $holidays,
+                'leaves' => $leaves,
+                'exams' => $exams,
+            ],
+        ]);
+    }
+
     public function eventsList(Request $request, $teacher_id)
     {
         try {
