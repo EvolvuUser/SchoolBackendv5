@@ -106,4 +106,42 @@ class StudentAchievementErpTest extends TestCase
         $this->getJson('/api/student/achievements/erp?class_id=1&section_id=2')
             ->assertStatus(422)->assertJsonValidationErrors(['academic_year']);
     }
+
+    public function test_students_with_achievements_are_listed_once_for_the_token_year(): void
+    {
+        DB::table('student')->insert([
+            'student_id' => 15, 'class_id' => 1, 'section_id' => 2, 'academic_yr' => '2026-2027',
+        ]);
+        DB::table('student_achievements')->insert([
+            ['id' => 8, 'student_id' => 15, 'academic_year' => '2025-2026'],
+            ['id' => 9, 'student_id' => 14, 'academic_year' => '2026-2027'],
+        ]);
+
+        $response = $this->getJson('/api/student/achievements/students?academic_year=2025-2026')
+            ->assertOk();
+
+        $this->assertSame([10, 11, 12, 13], array_column($response->json('data'), 'student_id'));
+        $this->assertSame([
+            'student_id' => 10,
+            'first_name' => 'Student',
+            'mid_name' => null,
+            'last_name' => '10',
+            'class_id' => 1,
+            'section_id' => 2,
+            'classname' => 'Class 1',
+            'sectionname' => 'A',
+        ], $response->json('data.0'));
+    }
+
+    public function test_students_with_achievements_require_an_erp_token_with_an_academic_year(): void
+    {
+        foreach (['P', 'S'] as $role) {
+            $this->token($role);
+            $this->getJson('/api/student/achievements/students')->assertForbidden();
+        }
+
+        $this->token('A', null);
+        $this->getJson('/api/student/achievements/students')
+            ->assertStatus(422)->assertJsonValidationErrors(['academic_year']);
+    }
 }

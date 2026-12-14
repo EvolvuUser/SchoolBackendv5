@@ -1711,6 +1711,7 @@ Route::middleware(['school.db'])->group(function () {
         // --------------------------------- Routes
         Route::prefix('student/achievements')->group(function () {
             Route::get('erp', [StudentAchievementController::class, 'erpIndex']);
+            Route::get('students', [StudentAchievementController::class, 'studentsWithAchievements']);
             Route::get('childrens', [StudentAchievementController::class, 'childrens']);
             Route::get('/', [StudentAchievementController::class, 'index']);  // list (filterable)
             Route::post('/', [StudentAchievementController::class, 'store']);  // create
