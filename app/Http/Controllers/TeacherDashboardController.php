@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Services\StudentAchievementQuery;
 use App\Models\DailyTodo;
 use App\Models\Event;
 use App\Models\StaffNotice;
@@ -1302,7 +1303,7 @@ class TeacherDashboardController extends Controller
         );
     }
 
-    public function dashboardSummary($teacher_id)
+    public function dashboardSummary($teacher_id, StudentAchievementQuery $achievementQuery)
     {
         $user = $this->authenticateUser();
 
@@ -1486,6 +1487,10 @@ class TeacherDashboardController extends Controller
                     // 'count' => count($defaulterStudents)
                 ],
                 'substituteCount' => $substituteCount,
+                'achievement_count' => $achievementQuery->count(
+                    $customClaims,
+                    $user->role_id === 'T' ? (int) $user->reg_id : (int) $teacher_id
+                ),
             ]
         ]);
     }

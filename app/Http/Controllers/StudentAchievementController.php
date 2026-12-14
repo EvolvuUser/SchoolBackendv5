@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\StudentAchievementQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -116,9 +117,10 @@ class StudentAchievementController extends Controller
         ]);
     }
 
-    public function studentsWithAchievements()
+    public function studentsWithAchievements(StudentAchievementQuery $achievementQuery)
     {
-        if (!$this->authenticateUser()) {
+        $user = $this->authenticateUser();
+        if (!$user) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
@@ -135,10 +137,10 @@ class StudentAchievementController extends Controller
             ], 422);
         }
 
-        $students = DB::table('student as s')
+        $teacherId = $user->role_id === 'T' ? (int) $user->reg_id : null;
+        $students = $achievementQuery->studentsForYear($academicYear, $teacherId)
             ->leftJoin('class as c', 's.class_id', '=', 'c.class_id')
             ->leftJoin('section as sec', 's.section_id', '=', 'sec.section_id')
-            ->where('s.academic_yr', $academicYear)
             ->whereExists(function ($query) use ($academicYear) {
                 $query->selectRaw('1')
                     ->from('student_achievements as a')
