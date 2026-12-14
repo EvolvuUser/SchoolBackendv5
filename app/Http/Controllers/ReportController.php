@@ -2290,6 +2290,10 @@ class ReportController extends Controller
                     ->get()
                     ->map(fn($x) => $x->class_name . ' ' . $x->sec_name)
                     ->implode(', ');
+
+                if ($plan->chapter_no !== null) {
+                    $plan->chapter_no = preg_replace('/\.0+$/', '', (string) $plan->chapter_no);
+                }
             }
 
             // Step 3: Attach static headings
