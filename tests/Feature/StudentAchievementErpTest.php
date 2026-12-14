@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Http\Services\StudentAchievementQuery;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tymon\JWTAuth\Facades\JWTAuth;
 use Tests\TestCase;
 
@@ -43,11 +45,11 @@ class StudentAchievementErpTest extends TestCase
         $this->token();
     }
 
-    private function token(string $role = 'A', ?string $year = '2026-2027'): void
+    private function token(string $role = 'A', ?string $year = '2026-2027', int $regId = 1): void
     {
         JWTAuth::swap(\Mockery::mock(\Tymon\JWTAuth\JWTAuth::class));
         JWTAuth::shouldReceive('parseToken')->andReturnSelf();
-        JWTAuth::shouldReceive('authenticate')->andReturn((object) ['role_id' => $role]);
+        JWTAuth::shouldReceive('authenticate')->andReturn((object) ['role_id' => $role, 'reg_id' => $regId]);
         JWTAuth::shouldReceive('getPayload')->andReturn(collect(['role_id' => $role, 'academic_year' => $year]));
     }
 
@@ -143,5 +145,65 @@ class StudentAchievementErpTest extends TestCase
         $this->token('A', null);
         $this->getJson('/api/student/achievements/students')
             ->assertStatus(422)->assertJsonValidationErrors(['academic_year']);
+    }
+
+    public function test_students_with_achievements_are_scoped_to_the_logged_in_teacher(): void
+    {
+        $this->seedTeacherAchievementAssignments();
+        $this->token('T', '2026-2027', 7);
+
+        $response = $this->getJson('/api/student/achievements/students?teacher_id=99')
+            ->assertOk();
+        $this->assertSame([10, 11, 12, 13], array_column($response->json('data'), 'student_id'));
+
+        $this->token('T', '2026-2027', 8);
+        $this->getJson('/api/student/achievements/students')->assertOk()->assertJsonPath('data', []);
+
+        $this->token();
+        $response = $this->getJson('/api/student/achievements/students')->assertOk();
+        $this->assertSame([10, 11, 12, 13, 15], array_column($response->json('data'), 'student_id'));
+    }
+
+    public function test_dashboard_counts_achievements_for_the_logged_in_teachers_assignments(): void
+    {
+        DB::statement('ALTER TABLE student ADD COLUMN isDelete TEXT DEFAULT \'N\'');
+        DB::statement('ALTER TABLE student ADD COLUMN dob TEXT');
+        DB::statement('CREATE TABLE attendance (only_date TEXT, attendance_status INTEGER, class_id INTEGER, section_id INTEGER)');
+        DB::statement('CREATE TABLE teacher (IsDelete TEXT, birthday TEXT)');
+        DB::statement('CREATE TABLE view_student_fees_category (student_id INTEGER, academic_yr TEXT, class_id INTEGER, installment TEXT, installment_fees INTEGER)');
+        DB::statement('CREATE TABLE view_student_fees_payment (student_id INTEGER, installment TEXT, fees_paid INTEGER)');
+        DB::statement('CREATE TABLE fee_concession_details (student_id INTEGER, installment TEXT, amount INTEGER)');
+        DB::statement('CREATE TABLE homework (homework_id INTEGER, academic_yr TEXT, publish TEXT, class_id INTEGER, section_id INTEGER, end_date TEXT)');
+        DB::statement('CREATE TABLE homework_comments (homework_id INTEGER, homework_status TEXT)');
+        DB::statement('CREATE TABLE class_teacher_substitute (start_date TEXT, end_date TEXT, academic_yr TEXT, teacher_id INTEGER)');
+        $this->seedTeacherAchievementAssignments();
+
+        $this->token('T', '2026-2027', 7);
+        $this->getJson('/api/teachers/99/dashboard/summary')
+            ->assertOk()->assertJsonPath('data.achievement_count', 5);
+        $this->token('T', '2026-2027', 8);
+        $this->getJson('/api/teachers/8/dashboard/summary')
+            ->assertOk()->assertJsonPath('data.achievement_count', 0);
+
+        $this->assertSame(7, app(StudentAchievementQuery::class)->count('2026-2027'));
+    }
+
+    public function test_dashboard_count_is_zero_for_schools_without_the_achievement_module(): void
+    {
+        Schema::drop('student_achievements');
+
+        $achievementQuery = app(StudentAchievementQuery::class);
+        $this->assertSame(0, $achievementQuery->count('2026-2027'));
+        $this->assertSame(0, $achievementQuery->count('2026-2027', 7));
+    }
+
+    private function seedTeacherAchievementAssignments(): void
+    {
+        DB::statement('CREATE TABLE class_teachers (teacher_id INTEGER, academic_yr TEXT, class_id INTEGER, section_id INTEGER)');
+        DB::statement('CREATE TABLE subject (teacher_id INTEGER, academic_yr TEXT, class_id INTEGER, section_id INTEGER)');
+        DB::insert("INSERT INTO class_teachers VALUES (7, '2026-2027', 1, 2), (7, '2026-2027', 2, 2), (7, '2025-2026', 2, 3)");
+        DB::insert("INSERT INTO subject VALUES (7, '2026-2027', 1, 3), (7, '2026-2027', 2, 2), (7, '2026-2027', 2, 2), (7, '2025-2026', 2, 3), (99, '2026-2027', 2, 3)");
+        DB::insert("INSERT INTO student (student_id, class_id, section_id, academic_yr) VALUES (15, 2, 3, '2026-2027')");
+        DB::insert("INSERT INTO student_achievements (id, student_id, academic_year) VALUES (8, 15, '2026-2027'), (9, 14, '2026-2027')");
     }
 }

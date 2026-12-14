@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Services\SmsService;
+use App\Http\Services\StudentAchievementQuery;
 use App\Http\Services\WhatsAppService;
 use App\Jobs\SendTeacherMessageJob;
 use App\Jobs\SendUserIdParentsWhatsAppJob;
@@ -21770,7 +21771,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
         return $count;
     }
 
-    public function principalDashboardSummary(Request $request)
+    public function principalDashboardSummary(Request $request, StudentAchievementQuery $achievementQuery)
     {
         try {
             $user = $this->authenticateUser();
@@ -21804,6 +21805,11 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                 $response['lesson_plan_summary'] = $this->lessonPlanCard($academicYr);
             }
 
+            $response['achievement_count'] = $achievementQuery->count(
+                $academicYr,
+                $user->role_id === 'T' ? (int) $user->reg_id : null
+            );
+
             return response()->json([
                 'data' => $response,
                 'count' => count($response),
@@ -21817,7 +21823,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
         }
     }
 
-    public function adminDashboardSummary(Request $request)
+    public function adminDashboardSummary(Request $request, StudentAchievementQuery $achievementQuery)
     {
         try {
             $user = $this->authenticateUser();
@@ -22111,6 +22117,10 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
             $response['ticket_count'] = $this->ticketCountCard($academicYr, $role_id);
             $response['birthday_count'] = $this->birthDayCountCard($academicYr, $role_id);
+            $response['achievement_count'] = $achievementQuery->count(
+                $academicYr,
+                $role_id === 'T' ? (int) $user->reg_id : null
+            );
 
             return response()->json([
                 'data' => $response,
