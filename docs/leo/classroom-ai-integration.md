@@ -1,0 +1,33 @@
+# Classroom AI teacher sync
+
+The EvolvU backend exchanges Classroom AI client credentials for a bearer token and uses that token to synchronize a teacher. The teacher signs in on Classroom AI using their synchronized email and Classroom AI password. [Classroom AI OpenAPI specification](https://www.classroom-ai.net/api/v1/api-docs/swagger.json)
+
+## Server configuration
+
+Set `CLASSROOM_AI_CLIENT_ID` and `CLASSROOM_AI_CLIENT_SECRET` in the server environment. Set `CLASSROOM_AI_SCHOOLS` to the comma-separated short codes of schools enabled for this integration. The API base URL defaults to `https://www.classroom-ai.net/api/v1`. Use `CLASSROOM_AI_BASE_URL` and the matching credentials when targeting a different Classroom AI environment.
+
+The route checks that the active school database matches the school in the admin token before sending teacher data. In deployments with a local `ConnectSchoolDatabase.php`, the DEMO branch must compare the school code with `DEMO`. An assignment in that branch sends later school branches to the DEMO database.
+
+## Sync a teacher
+
+Apply the `add_classroom_ai_onboarding_to_teacher_table` migration on each enabled school database. New teacher accounts created by a school admin are marked for automatic sync. Laravel provisions the Classroom AI account once the teacher has a valid profile email and a subject assignment in the academic year being managed. If a sync fails, the next teacher profile or subject allotment save can retry it. Classroom AI reports whether it sent a welcome email.
+
+Call `PUT /api/classroom-ai/teachers/{teacherId}` with the school's EvolvU administrator bearer token and `Accept: application/json`. Use the local `teacher.teacher_id` in the URL. The route supports roles `A`, `M`, and `U`.
+
+This first-time provisioning request uses an example course code and password.
+
+```json
+{
+  "status": "Active",
+  "planCourses": ["CLASS_10"],
+  "planStartDate": "2026-04-01",
+  "planEndDate": "2027-03-31",
+  "password": "ExampleOnly!438"
+}
+```
+
+Use course codes issued by Classroom AI when setting a plan. The dates are optional. Supply a separate Classroom AI password on first sync and omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
+
+To stop access, submit `{"status":"Cancelled"}` to the same route. `Halted` and `Expired` also disable access. The response under `data` includes the external teacher ID, Classroom AI teacher ID, access state, and whether Classroom AI reported sending email. `access: "none"` means Classroom AI found no synced teacher to disable.
+
+In-app content launch requires a vendor endpoint that accepts a teacher identity, grade, and subject and returns a launch URL. The published specification covers provisioning and access changes. [Classroom AI OpenAPI specification](https://www.classroom-ai.net/api/v1/api-docs/swagger.json)

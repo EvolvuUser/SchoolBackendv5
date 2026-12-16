@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\ClassroomAiTeacherSync;
+use App\Models\Teacher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use League\Csv\Writer;
+use Tymon\JWTAuth\Facades\JWTAuth;
 
 class BulkUploading extends Controller
 {
@@ -92,7 +95,7 @@ class BulkUploading extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
-    public function uploadTeacherCsv(Request $request)
+    public function uploadTeacherCsv(Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         $request->validate([
             'file' => 'required|file|mimes:csv,txt|max:2048',
@@ -141,6 +144,10 @@ class BulkUploading extends Controller
 
         $invalidRows = [];
         $successCount = 0;
+        $session = JWTAuth::getPayload();
+        $school = $session->get('short_name');
+        $actorRole = $request->user('api')?->role_id;
+        $newTeacherIds = [];
 
         foreach ($rows as $row) {
             if (empty(array_filter($row)))
@@ -225,13 +232,26 @@ class BulkUploading extends Controller
             }
 
             try {
-                \App\Models\Teacher::updateOrCreate(
-                    ['employee_id' => $data['employee_id']],
-                    array_merge($data, [
-                        'isDelete' => 'N',
-                        'created_by' => auth()->id() ?? 1,
-                    ])
-                );
+                $teacher = DB::transaction(function () use ($data, $teacherSync, $school, $actorRole) {
+                    $teacher = Teacher::updateOrCreate(
+                        ['employee_id' => $data['employee_id']],
+                        array_merge($data, [
+                            'isDelete' => 'N',
+                            'created_by' => auth()->id() ?? 1,
+                        ])
+                    );
+                    if ($teacher->wasRecentlyCreated) {
+                        $teacherSync->prepareNewTeacher($teacher, $school, $data['role'] ?? null, $actorRole);
+                        if ($teacher->isDirty('classroom_ai_pending_password')) {
+                            $teacher->save();
+                        }
+                    }
+
+                    return $teacher;
+                });
+                if ($teacher->wasRecentlyCreated) {
+                    $newTeacherIds[] = $teacher->teacher_id;
+                }
 
                 $successCount++;
             } catch (\Exception $e) {
@@ -240,6 +260,8 @@ class BulkUploading extends Controller
         }
 
         // ❌ REJECTED CSV
+        $teacherSync->syncPending($school, $session->get('academic_year'), $newTeacherIds);
+
         if (!empty($invalidRows)) {
             $csv = \League\Csv\Writer::createFromString('');
             $csv->insertOne(array_merge($header, ['error']));

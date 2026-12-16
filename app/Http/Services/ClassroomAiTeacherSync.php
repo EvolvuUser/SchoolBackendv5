@@ -1,0 +1,156 @@
+<?php
+
+namespace App\Http\Services;
+
+use App\Models\Teacher;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+class ClassroomAiTeacherSync
+{
+    public const ENABLED_STATUSES = ['Trial', 'Active', 'Retrying', 'Completed'];
+
+    public const DISABLED_STATUSES = ['Halted', 'Cancelled', 'Expired'];
+
+    public function __construct(private ClassroomAi $classroomAi) {}
+
+    public function enabledForSchool(?string $school): bool
+    {
+        return in_array($school, config('services.classroom_ai.schools'), true);
+    }
+
+    public function matchesConnectedSchool(string $school): bool
+    {
+        return $school === DB::table('school_settings')->where('is_active', 'Y')->value('short_name');
+    }
+
+    public function prepareNewTeacher(Teacher $teacher, ?string $school, ?string $role, ?string $actorRole): void
+    {
+        if ($role !== 'T' || !in_array($actorRole, ['A', 'M', 'U'], true)
+            || !$this->enabledForSchool($school) || !$this->matchesConnectedSchool($school)) {
+            return;
+        }
+
+        if (!Schema::hasColumn('teacher', 'classroom_ai_pending_password')) {
+            Log::warning('Classroom AI teacher onboarding migration is missing.', ['school' => $school]);
+            return;
+        }
+
+        $teacher->classroom_ai_pending_password = 'Aa1!' . bin2hex(random_bytes(16));
+    }
+
+    public function syncPending(?string $school, ?string $academicYear, iterable $teacherIds): void
+    {
+        if (!$academicYear || !$this->enabledForSchool($school)) {
+            return;
+        }
+
+        $teacherIds = collect($teacherIds)->filter()->unique();
+        if ($teacherIds->isEmpty()) {
+            return;
+        }
+
+        try {
+            if (!$this->matchesConnectedSchool($school)) {
+                return;
+            }
+
+            foreach ($teacherIds as $teacherId) {
+                try {
+                    $this->syncTeacher($school, $teacherId, 'Active', $academicYear, pendingOnly: true);
+                } catch (ValidationException) {
+                    // Wait for a valid teacher profile and subject assignment.
+                } catch (\Throwable $exception) {
+                    Log::warning('Automatic Classroom AI teacher sync failed.', [
+                        'school' => $school,
+                        'teacher_id' => $teacherId,
+                        'status' => $exception instanceof HttpException ? $exception->getStatusCode() : null,
+                    ]);
+                }
+            }
+        } catch (\Throwable) {
+            Log::warning('Could not verify the school for automatic Classroom AI sync.', ['school' => $school]);
+        }
+    }
+
+    public function syncTeacher(
+        string $school,
+        string $teacherId,
+        string $status,
+        ?string $academicYear,
+        array $details = [],
+        bool $pendingOnly = false,
+    ): ?array {
+        return DB::transaction(function () use ($school, $teacherId, $status, $academicYear, $details, $pendingOnly) {
+            $teacher = Teacher::query()->select('teacher.*', 'isDelete as deleted_flag')->lockForUpdate()->findOrFail($teacherId);
+            $pending = $teacher->classroom_ai_pending_password;
+            if ($pendingOnly && $pending === null) {
+                return null;
+            }
+
+            $payload = ['externalTeacherId' => $school . ':' . $teacher->getKey(), 'status' => $status];
+            $enable = in_array($status, self::ENABLED_STATUSES, true);
+            if ($enable) {
+                $payload += $this->profile($teacher, $academicYear) + $details;
+                if ($pending !== null && !isset($payload['password'])) {
+                    $payload['password'] = $pending;
+                }
+            }
+
+            $result = $this->classroomAi->syncTeacher($payload);
+            if ($enable !== ($result['access'] === 'enabled')) {
+                throw new HttpException(502, 'Classroom AI did not confirm the requested access state.');
+            }
+            if ($pending !== null) {
+                $teacher->classroom_ai_pending_password = null;
+                $teacher->save();
+            }
+
+            return $result;
+        });
+    }
+
+    private function profile(Teacher $teacher, ?string $academicYear): array
+    {
+        if ($teacher->deleted_flag !== 'N' || !filter_var($teacher->email, FILTER_VALIDATE_EMAIL) || !$teacher->name) {
+            throw ValidationException::withMessages([
+                'teacher' => 'An active teacher with a name and a valid profile email is required.',
+            ]);
+        }
+        if (!$academicYear) {
+            throw ValidationException::withMessages(['academic_year' => 'The login session needs an academic year.']);
+        }
+
+        $assignments = DB::table('subject as s')
+            ->join('class as c', 'c.class_id', '=', 's.class_id')
+            ->join('section as sec', 'sec.section_id', '=', 's.section_id')
+            ->join('subject_master as sm', 'sm.sm_id', '=', 's.sm_id')
+            ->where('s.teacher_id', $teacher->getKey())
+            ->where('s.academic_yr', $academicYear)
+            ->select('c.name as grade', 'sec.name as section', 'sm.name as subject')
+            ->distinct()
+            ->get();
+
+        $subjects = $assignments->pluck('subject')->filter()->unique()->values()->all();
+        if (!$subjects) {
+            throw ValidationException::withMessages(['teacher' => 'Assign the teacher a subject in this academic year first.']);
+        }
+
+        $profile = [
+            'name' => $teacher->name,
+            'email' => $teacher->email,
+            'grade' => $assignments->pluck('grade')->unique()->values()->all(),
+            'section' => $assignments->pluck('section')->unique()->values()->all(),
+            'subject' => $subjects,
+            'board' => 'CBSE',
+        ];
+        if (trim((string) $teacher->phone) !== '') {
+            $profile['phone'] = trim((string) $teacher->phone);
+        }
+
+        return $profile;
+    }
+}

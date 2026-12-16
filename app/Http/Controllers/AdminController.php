@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\ClassroomAiTeacherSync;
 use App\Http\Services\SmsService;
 use App\Http\Services\StudentAchievementQuery;
 use App\Http\Services\WhatsAppService;
@@ -2218,7 +2219,7 @@ class AdminController extends Controller
         }
     }
 
-    public function storeStaff(Request $request)
+    public function storeStaff(Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         DB::beginTransaction();  // Start the transaction
 
@@ -2340,7 +2341,7 @@ class AdminController extends Controller
                 }
             }
             $user = $this->authenticateUser();
-            $customClaims = JWTAuth::getPayload()->get('academic_year');
+            $session = JWTAuth::getPayload();
             $settingsData = getSchoolSettingsData();
             $staffUserSuffix = $settingsData->staffuser_suffix;
             $defaultPassword = $settingsData->default_pwd;
@@ -2353,6 +2354,7 @@ class AdminController extends Controller
             $teacher->fill($validatedData);
             $teacher->IsDelete = 'N';
             $teacher->created_by = $user->reg_id;
+            $teacherSync->prepareNewTeacher($teacher, $session->get('short_name'), $validatedData['role'], $user->role_id);
 
             if (!$teacher->save()) {
                 DB::rollBack();  // Rollback the transaction
@@ -2414,6 +2416,7 @@ class AdminController extends Controller
 
             if ($response->successful()) {
                 DB::commit();
+                $teacherSync->syncPending($session->get('short_name'), $session->get('academic_year'), [$teacher->teacher_id]);
 
                 return response()->json([
                     'message' => 'Staff created. Your user id is ' . $user_id . ' and password is ' . $defaultPassword . '.',
@@ -2448,10 +2451,10 @@ class AdminController extends Controller
         }
     }
 
-    public function updateStaff(Request $request, $id)
+    public function updateStaff(Request $request, $id, ClassroomAiTeacherSync $teacherSync)
     {
         $user = $this->authenticateUser();
-        $customClaims = JWTAuth::getPayload()->get('academic_year');
+        $session = JWTAuth::getPayload();
         DB::beginTransaction();  // Start the transaction
 
         try {
@@ -2580,6 +2583,7 @@ class AdminController extends Controller
             }
 
             DB::commit();  // Commit the transaction
+            $teacherSync->syncPending($session->get('short_name'), $session->get('academic_year'), [$teacher->teacher_id]);
 
             return response()->json([
                 'message' => 'Teacher updated successfully!',
@@ -5314,7 +5318,7 @@ class AdminController extends Controller
     }
 
     // Update Subject Allotment base on the selectd Subject_id
-    public function updateSubjectAllotment(Request $request, $subjectId)
+    public function updateSubjectAllotment(Request $request, $subjectId, ClassroomAiTeacherSync $teacherSync)
     {
         $request->validate([
             'teacher_id',
@@ -5337,6 +5341,7 @@ class AdminController extends Controller
         $subjectAllotment->teacher_id = $request->input('teacher_id');
 
         if ($subjectAllotment->save()) {
+            $teacherSync->syncPending($payload->get('short_name'), $academicYr, [$subjectAllotment->teacher_id]);
             return response()->json(['message' => 'Teacher updated successfully'], 200);
         }
 
@@ -5656,7 +5661,7 @@ class AdminController extends Controller
         ]);
     }
 
-    public function updateTeacherAllotment(Request $request, $classId, $sectionId)
+    public function updateTeacherAllotment(Request $request, $classId, $sectionId, ClassroomAiTeacherSync $teacherSync)
     {
         $subjects = $request->input('subjects');  // Expecting an array of subjects with details
         $payload = getTokenPayload($request);
@@ -5759,6 +5764,7 @@ class AdminController extends Controller
             }
 
             DB::commit();
+            $teacherSync->syncPending($payload->get('short_name'), $academicYr, array_column($desiredKeys, 'teacher_id'));
 
             return response()->json([
                 'status' => 'success',
@@ -6087,7 +6093,7 @@ class AdminController extends Controller
     //     return response()->json(['success' => 'Subject allotments updated or created successfully']);
     // }
 
-    public function updateOrCreateSubjectAllotments($class_id, $section_id, Request $request)
+    public function updateOrCreateSubjectAllotments($class_id, $section_id, Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         $payload = getTokenPayload($request);
         if (!$payload) {
@@ -6114,6 +6120,7 @@ class AdminController extends Controller
         $existingSmIds = $existingAllotments->pluck('sm_id')->toArray();
 
         // Iterate through the input subjects and update or create records
+        $teacherIds = [];
         foreach ($subjects as $subjectData) {
             if (!array_key_exists('teacher_id', $subjectData)) {
                 continue;
@@ -6134,8 +6141,10 @@ class AdminController extends Controller
                     'teacher_id' => $subjectData['teacher_id']
                 ]
             );
+            $teacherIds[] = $subjectData['teacher_id'];
         }
 
+        $teacherSync->syncPending($payload->get('short_name'), $academicYr, $teacherIds);
         // Handle extra records in the existing allotments that are not in the input
         $extraSmIds = array_diff($existingSmIds, $inputSmIds);
         // foreach ($extraSmIds as $extraSmId) {

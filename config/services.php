@@ -38,4 +38,10 @@ return [
         'refresh_token' => env('GOOGLE_DRIVE_REFRESH_TOKEN'),
         'folder_id' => env('GOOGLE_DRIVE_FOLDER_ID'),
     ],
+    'classroom_ai' => [
+        'base_url' => env('CLASSROOM_AI_BASE_URL', 'https://www.classroom-ai.net/api/v1'),
+        'client_id' => env('CLASSROOM_AI_CLIENT_ID'),
+        'client_secret' => env('CLASSROOM_AI_CLIENT_SECRET'),
+        'schools' => array_filter(array_map('trim', explode(',', env('CLASSROOM_AI_SCHOOLS', '')))),
+    ],
 ];
