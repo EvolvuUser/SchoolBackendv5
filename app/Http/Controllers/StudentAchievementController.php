@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\StudentAchievementQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -114,6 +115,54 @@ class StudentAchievementController extends Controller
                 'total' => $achievements->count(),
             ],
         ]);
+    }
+
+    public function studentsWithAchievements(StudentAchievementQuery $achievementQuery)
+    {
+        $user = $this->authenticateUser();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $payload = JWTAuth::getPayload();
+        if (in_array($payload->get('role_id'), ['P', 'S'], true)) {
+            return response()->json(['message' => 'ERP access required.'], 403);
+        }
+
+        $academicYear = $payload->get('academic_year');
+        if (!$academicYear) {
+            return response()->json([
+                'message' => 'An academic year is required in the token.',
+                'errors' => ['academic_year' => ['The academic year field is required.']],
+            ], 422);
+        }
+
+        $teacherId = $user->role_id === 'T' ? (int) $user->reg_id : null;
+        $students = $achievementQuery->studentsForYear($academicYear, $teacherId)
+            ->leftJoin('class as c', 's.class_id', '=', 'c.class_id')
+            ->leftJoin('section as sec', 's.section_id', '=', 'sec.section_id')
+            ->whereExists(function ($query) use ($academicYear) {
+                $query->selectRaw('1')
+                    ->from('student_achievements as a')
+                    ->whereColumn('a.student_id', 's.student_id')
+                    ->where('a.academic_year', $academicYear);
+            })
+            ->select(
+                's.student_id',
+                's.first_name',
+                's.mid_name',
+                's.last_name',
+                's.class_id',
+                's.section_id',
+                'c.name as classname',
+                'sec.name as sectionname'
+            )
+            ->orderBy('s.class_id')
+            ->orderBy('s.section_id')
+            ->orderBy('s.student_id')
+            ->get();
+
+        return response()->json(['data' => $students]);
     }
 
     // DONE

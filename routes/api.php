@@ -10,6 +10,7 @@ use App\Http\Controllers\DailyTodoController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DropdownController;
 use App\Http\Controllers\DropdownOptionController;
+use App\Http\Controllers\EnquiryController;
 use App\Http\Controllers\HscController;
 use App\Http\Controllers\ImpersonateController;
 use App\Http\Controllers\LibraryController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\StudentAchievementController;
 use App\Http\Controllers\StudentController;
+use App\Http\Controllers\StudentRemarkCommentController;
 use App\Http\Controllers\SubstituteTeacher;
 use App\Http\Controllers\TeacherDashboardController;
 use App\Http\Controllers\UserController;
@@ -265,6 +267,7 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('/get_presubjects/{classId}', [AdminController::class, 'getPresignSubjectByDivision']);  // Done   Allot teacher tab list the subject(Presign Subjects )  for the selected Division.
         Route::get('/get_presubjectss/{sectionId}', [AdminController::class, 'getSubjectsByDivisionWithAssigned']);  // Done   Allot teacher tab list the subject(Presign Subjects )  for the selected Division.
         Route::get('/get_teacher_list', [AdminController::class, 'getTeacherNames']);  // Done  Get the teacher list
+        Route::get('/teacher-accounts', [AdminController::class, 'getTeacherAccounts']);
         Route::get('/get_presign_subject_by_teacher/{classID}/{sectionId}/{teacherID}', [AdminController::class, 'getPresignSubjectByTeacher']);  // get the list of the preasign subject base on the selected clss_id,section_id,teacher_id .
         Route::post('/allot-teacher-for-subject/{class_id}/{section_id}', [AdminController::class, 'updateOrCreateSubjectAllotments']);
 
@@ -285,6 +288,7 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('/getStudentListBySectionData', [AdminController::class, 'getStudentListBySectionData']);
         Route::get('/getStudentListBySectionDataMultipleClass', [AdminController::class, 'getStudentListBySectionDataMultipleClass']);
         Route::get('/getStudentListByClassSectionData', [AdminController::class, 'getStudentListByClassSectionData']);
+        Route::get('/students/accounts', [StudentController::class, 'getStudentAccounts']);
         Route::get('/students/{studentId}', [AdminController::class, 'getStudentById']);  // Edit Student , for the view Student. and single student select for the list.
         Route::get('/student_by_reg_no/{reg_no}', [AdminController::class, 'getStudentByGRN']);  // Student By GRN .
         Route::delete('/students/{studentId}', [AdminController::class, 'deleteStudent']);
@@ -793,6 +797,12 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('get_subject_alloted_to_teacher_by_class/{class_id}/{section_id}', [NewController::class, 'getSubjectAllotedToTeacherByClass']);
         Route::get('get_subjectbyclasssection/{class_id}/{section_id}', [NewController::class, 'getSubjectByClassSection']);
         Route::post('update_remarkforstudent/{remark_id}', [NewController::class, 'updateRemarkObservationForStudent']);
+        Route::post('student-remarks/{remark_id}/comments', [StudentRemarkCommentController::class, 'store'])
+            ->whereNumber('remark_id');
+        Route::get('student-remarks/{remark_id}/comments/{comment_id}/attachments/{attachment_id}', [StudentRemarkCommentController::class, 'download'])
+            ->whereNumber(['remark_id', 'comment_id'])
+            ->whereUuid('attachment_id')
+            ->name('student-remark-comments.attachments.download');
 
         // Api for the allot special role for students Dev Name - Manish Kumar Sharma 04-07-2025
         Route::post('save_allotspecialrole', [NewController::class, 'saveAllotSpecialRole']);
@@ -1231,6 +1241,7 @@ Route::middleware(['school.db'])->group(function () {
         Route::get('/get_lesson_plan_details', [AssessmentController::class, 'getLessonPlanDetails']);
         Route::put('/update_lesson_plan/{unq_id}', [AssessmentController::class, 'updateLessonPlan']);
         Route::get('get_lesson_plan_by_unq_id/{unq_id}', [AssessmentController::class, 'getLessonPlanByUnqId']);
+        Route::get('get_lesson_plan_day_context', [TeacherDashboardController::class, 'getLessonPlanDayContext']);
         Route::get('get_subject_name/{sm_id}', [AssessmentController::class, 'getSubjectName']);
         Route::get('get_subsubject_name_by_chapterid/{chapter_id}', [AssessmentController::class, 'getSubSubjectNameByChapterId']);
 
@@ -1700,6 +1711,7 @@ Route::middleware(['school.db'])->group(function () {
         // --------------------------------- Routes
         Route::prefix('student/achievements')->group(function () {
             Route::get('erp', [StudentAchievementController::class, 'erpIndex']);
+            Route::get('students', [StudentAchievementController::class, 'studentsWithAchievements']);
             Route::get('childrens', [StudentAchievementController::class, 'childrens']);
             Route::get('/', [StudentAchievementController::class, 'index']);  // list (filterable)
             Route::post('/', [StudentAchievementController::class, 'store']);  // create
@@ -1715,6 +1727,9 @@ Route::middleware(['school.db'])->group(function () {
         // --------------------------------- Routes
 
         // New Admissions Users
+        Route::get('enquiries', [EnquiryController::class, 'index']);
+        Route::get('enquiries/classes', [EnquiryController::class, 'classOptions']);
+        Route::patch('enquiries/{id}/status', [EnquiryController::class, 'updateStatus'])->whereNumber('id');
         Route::get('get_admission_users', [AdminController::class, 'getAdmissionUsers']);
         Route::post('update_special_user', [AdminController::class, 'updateSpecialUser']);
 
@@ -1775,6 +1790,7 @@ Route::middleware(['school.db'])->group(function () {
 
         // Parent feedback Data Dev Name-Manish Kumar Sharma 18-09-2025
         Route::get('/get_hpcreportcard', [AssessmentController::class, 'gethpcreportcard']);
+        Route::get('/attendanceMarkingReport', [ReportController::class, 'getAttendanceMarkingReport']);
     });
 
     // Impersonate

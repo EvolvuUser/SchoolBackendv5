@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Services\RemarkCommentWriter;
 use App\Http\Services\SmsService;
 use App\Http\Services\WhatsAppService;
 use App\Jobs\SendEventNotificationJob;
 use App\Jobs\SendOutstandingFeeSmsJob;
+use App\Models\RemarkCommentDetail;
 use App\Models\Student;
 use App\Models\Teacher;
 use Carbon\CarbonPeriod;
@@ -2759,195 +2761,156 @@ ORDER BY Z.t_remark_id DESC;");
         }
     }
 
-    public function saveRemarkObservationForStudents(Request $request)
+    public function saveRemarkObservationForStudents(Request $request, RemarkCommentWriter $commentWriter)
     {
+        $validated = $request->validate(RemarkCommentWriter::rules(required: false));
+        $comments = $validated['comments'] ?? [];
+        $user = $this->authenticateUser();
+        $payload = JWTAuth::getPayload();
+
+        if ($comments) {
+            abort_if($payload->get('impersonation') === true || in_array($user->role_id, ['P', 'S'], true), 403);
+        }
+
         try {
-            $user = $this->authenticateUser();
-            $customClaims = JWTAuth::getPayload()->get('academic_year');
             $settingsData = getSchoolSettingsData();
-            $schoolName = $settingsData->institute_name;
-            $defaultPassword = $settingsData->default_pwd;
-            $websiteUrl = $settingsData->website_url;
-            $shortName = $settingsData->short_name;
             $whatsappIntegration = $settingsData->whatsapp_integration;
             $smsIntegration = $settingsData->sms_integration;
-            $savepublish = $request->input('save_publish');
-            if ($savepublish == 'N') {
-                $files = $request->file('userfile', []);
-                $studentIds = $request->student_id;
+            $publish = $request->input('save_publish') != 'N';
+            $remarkDate = Carbon::parse($request->input('remark_date'))->toDateString();
+            $remarkData = [
+                'remark_type' => $request->filled('observation') ? 'Observation' : 'Remark',
+                'remark_desc' => $request->input('remark_desc'),
+                'remark_subject' => $request->input('remark_subject'),
+                'class_id' => $request->input('class_id'),
+                'section_id' => $request->input('section_id'),
+                'subject_id' => $request->input('subject_id'),
+                'teacher_id' => $user->reg_id,
+                'academic_yr' => $payload->get('academic_year'),
+                'remark_date' => $remarkDate,
+                'publish' => $publish ? 'Y' : 'N',
+                'acknowledge' => 'N',
+            ];
 
-                foreach ($studentIds as $index => $studentId) {
-                    $remark_type = $request->filled('observation') ? 'Observation' : 'Remark';
-
-                    $insertData = [
-                        'remark_type' => $remark_type,
-                        'remark_desc' => $request->input('remark_desc'),
-                        'remark_subject' => $request->input('remark_subject'),
-                        'class_id' => $request->input('class_id'),
-                        'section_id' => $request->input('section_id'),
-                        'subject_id' => $request->input('subject_id'),
-                        'teacher_id' => $user->reg_id,
-                        'academic_yr' => $customClaims,
-                        'remark_date' => \Carbon\Carbon::parse($request->input('remark_date'))->format('Y-m-d'),
-                        'publish' => 'N',
-                        'acknowledge' => 'N',
-                        'student_id' => $studentId,
-                    ];
-
-                    $remarkId = DB::table('remark')->insertGetId($insertData);
-                    $filenames = [];
-                    $datafiles = [];
-
-                    $uploadDate = now()->format('d-m-Y');
-                    $docTypeFolder = 'remark';
-                    $noticeId = $remarkId;
-                    foreach ($files as $file) {
-                        if ($file && $file->isValid()) {
-                            $filename = $file->getClientOriginalName();
-                            $folder = 'remark/' . \Carbon\Carbon::parse($request->input('remark_date'))->format('Y-m-d') . '/' . $studentId;
-                            $path = $file->storeAs($folder, $filename, 'public');
-                            $filesize = $file->getSize();
-                            $filenames[] = $filename;
-                            $datafiles[] = base64_encode(file_get_contents($file->getRealPath()));
-
-                            DB::table('remark_detail')->insert([
-                                'remark_id' => $remarkId,
-                                'image_name' => $filename,
-                                'file_size' => $filesize,
-                            ]);
-                        }
-                    }
-
-                    $response = upload_files_for_laravel($filenames, $datafiles, $uploadDate, $docTypeFolder, $noticeId);
-                    // dd($response);
-                }
-
-                return response()->json([
-                    'status' => 200,
-                    'message' => 'Remark Saved Successfully!',
-                    'success' => true
-                ]);
-            } else {
-                $files = $request->file('userfile', []);
-                $studentIds = $request->student_id;
-
-                foreach ($studentIds as $index => $studentId) {
-                    $remark_type = $request->filled('observation') ? 'Observation' : 'Remark';
-
-                    $insertData = [
-                        'remark_type' => $remark_type,
-                        'remark_desc' => $request->input('remark_desc'),
-                        'remark_subject' => $request->input('remark_subject'),
-                        'class_id' => $request->input('class_id'),
-                        'section_id' => $request->input('section_id'),
-                        'subject_id' => $request->input('subject_id'),
-                        'teacher_id' => $user->reg_id,
-                        'academic_yr' => $customClaims,
-                        'remark_date' => \Carbon\Carbon::parse($request->input('remark_date'))->format('Y-m-d'),
-                        'publish_date' => \Carbon\Carbon::today()->toDateString(),
-                        'publish' => 'Y',
-                        'acknowledge' => 'N',
-                        'student_id' => $studentId,
-                    ];
-
-                    $remarkId = DB::table('remark')->insertGetId($insertData);
-                    $filenames = [];
-                    $datafiles = [];
-
-                    $uploadDate = now()->format('d-m-Y');  // Today's date
-                    $docTypeFolder = 'remark';
-
-                    foreach ($files as $file) {
-                        if ($file && $file->isValid()) {
-                            $filename = $file->getClientOriginalName();
-                            $folder = 'remark/' . \Carbon\Carbon::parse($request->input('remark_date'))->format('Y-m-d') . '/' . $studentId;
-                            $path = $file->storeAs($folder, $filename, 'public');
-                            $filesize = $file->getSize();
-                            $filenames[] = $filename;
-                            $datafiles[] = base64_encode(file_get_contents($file->getRealPath()));
-
-                            DB::table('remark_detail')->insert([
-                                'remark_id' => $remarkId,
-                                'image_name' => $filename,
-                                'file_size' => $filesize,
-                            ]);
-                        }
-                    }
-                    $response = upload_files_for_laravel($filenames, $datafiles, $uploadDate, $docTypeFolder, $remarkId);
-                    // dd($response);
-                    $studentcontactdata = DB::table('student as a')
-                        ->join('contact_details as b', 'a.parent_id', '=', 'b.id')
-                        ->where('a.student_id', $studentId)
-                        ->select('b.phone_no', 'b.email_id', 'a.parent_id', 'a.student_id')
-                        ->first();
-                    $phone = $studentcontactdata->phone_no ?? null;
-                    if ($phone) {
-                        if ($whatsappIntegration == 'Y' && isWhatsappMessageEnabled('remark_student')) {
-                            $message = "Dear Parent,\n";
-                            $message .= cleanMessageText($request->remark_desc) . ".\n";
-                            $message .= "Please check the school application for more details.\n";
-                            $message .= '– Evolvu';
-                            Log::info('WhatsApp Message', [
-                                'message' => $message
-                            ]);
-
-                            $result = $this->whatsAppService->sendTextMessage(
-                                $phone,
-                                null,
-                                [$message]
-                            );
-                            if (isset($result['code']) && isset($result['message'])) {
-                                DB::table('redington_webhook_details')->insert([
-                                    'wa_id' => null,
-                                    'phone_no' => $phone,
-                                    'stu_teacher_id' => $studentId,
-                                    'notice_id' => $remarkId,
-                                    'message_type' => 'remarkforstudent',
-                                    'status' => 'failed',
-                                    'sms_sent' => 'N',
-                                    'created_at' => now()
-                                ]);
-                            } else {
-                                DB::table('redington_webhook_details')->insert([
-                                    'wa_id' => $result['response']['id'] ?? null,
-                                    'phone_no' => $phone,
-                                    'stu_teacher_id' => $studentId,
-                                    'notice_id' => $remarkId,
-                                    'message_type' => 'remarkforstudent',
-                                    'created_at' => now()
-                                ]);
-                            }
-                        }
-                        if ($smsIntegration == 'Y') {
-                            $message = 'Dear Parent,' . $request->input('remark_desc') . '. Login to school application for details - AceVentura';
-                            $temp_id = '1107161354408119887';
-                            $sms_status = app('App\Http\Services\SmsService')->sendSms($phone, $message, $temp_id);
-                        }
-                    }
-                    $tokenData = getTokenDataParentId($studentId);
-                    // dd($tokenData);
-
-                    foreach ($tokenData as $item) {
-                        if (!empty($item->token)) {
-                        }
-                        $data = [
-                            'token' => $item->token,  // FCM token of parent/student device
-                            'notification' => [
-                                'title' => 'Remark',
-                                'description' => $request->input('remark_desc'),
-                            ]
-                        ];
-                        sendnotificationusinghttpv1($data);
-                    }
-                }
-                sleep(10);
-                return response()->json([
-                    'status' => 200,
-                    'message' => 'Remark saved and published successfully!',
-                    'success' => true
-                ]);
+            if ($publish) {
+                $remarkData['publish_date'] = now()->toDateString();
             }
-        } catch (Exception $e) {
+
+            $studentIds = $request->student_id;
+            $authorId = $user->getRawOriginal('user_id');
+            $remarks = $commentWriter->writeForRemarks($authorId, $comments, function () use ($studentIds, $remarkData) {
+                $saved = [];
+                foreach ($studentIds as $studentId) {
+                    $remarkId = DB::table('remark')->insertGetId($remarkData + ['student_id' => $studentId]);
+                    $saved[] = ['remark_id' => $remarkId, 'student_id' => $studentId];
+                }
+
+                return $saved;
+            });
+
+            $files = $request->file('userfile', []);
+            foreach ($remarks as ['remark_id' => $remarkId, 'student_id' => $studentId]) {
+                $filenames = [];
+                $datafiles = [];
+                foreach ($files as $file) {
+                    if ($file && $file->isValid()) {
+                        $filename = $file->getClientOriginalName();
+                        $file->storeAs("remark/{$remarkDate}/{$studentId}", $filename, 'public');
+                        $filenames[] = $filename;
+                        $datafiles[] = base64_encode(file_get_contents($file->getRealPath()));
+
+                        DB::table('remark_detail')->insert([
+                            'remark_id' => $remarkId,
+                            'image_name' => $filename,
+                            'file_size' => $file->getSize(),
+                        ]);
+                    }
+                }
+
+                if ($filenames) {
+                    upload_files_for_laravel($filenames, $datafiles, now()->format('d-m-Y'), 'remark', $remarkId);
+                }
+
+                if (!$publish) {
+                    continue;
+                }
+
+                $studentcontactdata = DB::table('student as a')
+                    ->join('contact_details as b', 'a.parent_id', '=', 'b.id')
+                    ->where('a.student_id', $studentId)
+                    ->select('b.phone_no', 'b.email_id', 'a.parent_id', 'a.student_id')
+                    ->first();
+                $phone = $studentcontactdata->phone_no ?? null;
+                if ($phone) {
+                    if ($whatsappIntegration == 'Y' && isWhatsappMessageEnabled('remark_student')) {
+                        $message = "Dear Parent,\n";
+                        $message .= cleanMessageText($request->remark_desc) . ".\n";
+                        $message .= "Please check the school application for more details.\n";
+                        $message .= '– Evolvu';
+                        Log::info('WhatsApp Message', [
+                            'message' => $message
+                        ]);
+
+                        $result = $this->whatsAppService->sendTextMessage(
+                            $phone,
+                            null,
+                            [$message]
+                        );
+                        if (isset($result['code']) && isset($result['message'])) {
+                            DB::table('redington_webhook_details')->insert([
+                                'wa_id' => null,
+                                'phone_no' => $phone,
+                                'stu_teacher_id' => $studentId,
+                                'notice_id' => $remarkId,
+                                'message_type' => 'remarkforstudent',
+                                'status' => 'failed',
+                                'sms_sent' => 'N',
+                                'created_at' => now()
+                            ]);
+                        } else {
+                            DB::table('redington_webhook_details')->insert([
+                                'wa_id' => $result['response']['id'] ?? null,
+                                'phone_no' => $phone,
+                                'stu_teacher_id' => $studentId,
+                                'notice_id' => $remarkId,
+                                'message_type' => 'remarkforstudent',
+                                'created_at' => now()
+                            ]);
+                        }
+                    }
+                    if ($smsIntegration == 'Y') {
+                        $message = 'Dear Parent,' . $request->input('remark_desc') . '. Login to school application for details - AceVentura';
+                        $temp_id = '1107161354408119887';
+                        $sms_status = app('App\Http\Services\SmsService')->sendSms($phone, $message, $temp_id);
+                    }
+                }
+                $tokenData = getTokenDataParentId($studentId);
+                // dd($tokenData);
+
+                foreach ($tokenData as $item) {
+                    if (!empty($item->token)) {
+                    }
+                    $data = [
+                        'token' => $item->token,  // FCM token of parent/student device
+                        'notification' => [
+                            'title' => 'Remark',
+                            'description' => $request->input('remark_desc'),
+                        ]
+                    ];
+                    sendnotificationusinghttpv1($data);
+                }
+            }
+
+            if ($publish) {
+                sleep(10);
+            }
+
+            return response()->json([
+                'status' => 200,
+                'message' => $publish ? 'Remark saved and published successfully!' : 'Remark Saved Successfully!',
+                'success' => true
+            ]);
+        } catch (\Exception $e) {
             \Log::error($e);
             return response()->json(['error' => 'An error occurred: ' . $e->getMessage()], 500);
         }
@@ -2999,8 +2962,15 @@ ORDER BY Z.t_remark_id DESC;");
                 ->get()
                 ->groupBy('remark_id');
 
+            $comments = in_array($user->role_id, ['P', 'S'], true)
+                ? collect()
+                : RemarkCommentDetail::whereIn('remark_id', $remarkIds)
+                    ->orderBy('comment_id')
+                    ->get()
+                    ->groupBy('remark_id');
+
             // Step 3: Attach multiple file URLs to each remark
-            $remarks->transform(function ($remark) use ($files, $codeigniter_app_url) {
+            $remarks->transform(function ($remark) use ($files, $comments, $codeigniter_app_url) {
                 $dateFolder = Carbon::parse($remark->remark_date)->format('Y-m-d');
 
                 $remark->files = collect($files[$remark->remark_id] ?? [])->map(function ($file) use ($remark, $codeigniter_app_url, $dateFolder) {
@@ -3010,6 +2980,9 @@ ORDER BY Z.t_remark_id DESC;");
                         'file_url' => $codeigniter_app_url . "uploads/remark/{$dateFolder}/{$remark->remark_id}/{$file->image_name}"
                     ];
                 });
+
+                $remark->comments = $comments->get($remark->remark_id, collect())
+                    ->map(fn (RemarkCommentDetail $comment) => $comment->toApiArray());
 
                 return $remark;
             });
@@ -3031,15 +3004,41 @@ ORDER BY Z.t_remark_id DESC;");
             $user = $this->authenticateUser();
             $customClaims = JWTAuth::getPayload()->get('academic_year');
 
-            $remark = DB::table('remark')->where('remark_id', $remark_id)->first();
+            if (in_array($user->role_id, ['P', 'S'], true)) {
+                return response()->json(['message' => 'Remark not found.', 'success' => false], 404);
+            }
 
-            if ($remark && $remark->publish === 'Y') {
-                DB::table('remark')->where('remark_id', $remark_id)->update([
-                    'isDelete' => 'Y'
-                ]);
-            } else {
+            $attachmentPaths = DB::transaction(function () use ($remark_id, $user, $customClaims) {
+                $query = DB::table('remark')
+                    ->where('remark_id', $remark_id)
+                    ->where('teacher_id', $user->reg_id)
+                    ->where('academic_yr', $customClaims);
+                $remark = (clone $query)->lockForUpdate()->first();
+
+                if (!$remark) {
+                    return [];
+                }
+
+                if ($remark->publish === 'Y') {
+                    $query->update(['isDelete' => 'Y']);
+
+                    return [];
+                }
+
+                $paths = RemarkCommentDetail::where('remark_id', $remark_id)
+                    ->get()
+                    ->flatMap(fn (RemarkCommentDetail $comment) => $comment->attachments)
+                    ->map(fn ($attachment) => RemarkCommentDetail::attachmentPath($attachment['attachment_id']))
+                    ->all();
+
                 DB::table('remark_detail')->where('remark_id', $remark_id)->delete();
-                DB::table('remark')->where('remark_id', $remark_id)->delete();
+                $query->delete();
+
+                return $paths;
+            });
+
+            if ($attachmentPaths) {
+                Storage::disk('local')->delete($attachmentPaths);
             }
 
             return response()->json([
@@ -3047,7 +3046,7 @@ ORDER BY Z.t_remark_id DESC;");
                 'message' => 'Remark deleted successfully!',
                 'success' => true
             ]);
-        } catch (Exception $e) {
+        } catch (\Exception $e) {
             \Log::error($e);
             return response()->json(['error' => 'An error occurred: ' . $e->getMessage()], 500);
         }
