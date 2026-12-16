@@ -6,6 +6,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BankAccountController;
 use App\Http\Controllers\BulkUploading;
 use App\Http\Controllers\CertificateController;
+use App\Http\Controllers\ClassroomAiController;
 use App\Http\Controllers\DailyTodoController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DropdownController;
@@ -118,6 +119,8 @@ Route::middleware(['school.db'])->group(function () {
 
         // Teacher dashboard API's
         Route::get('/teachers/{teacher_id}/dashboard/summary', [TeacherDashboardController::class, 'dashboardSummary']);
+        Route::put('/classroom-ai/teachers/{teacherId}', [ClassroomAiController::class, 'syncTeacher'])
+            ->whereNumber('teacherId');
         Route::get('/teachers/{teacher_id}/dashboard/tickets', [TeacherDashboardController::class, 'ticketsList']);
         Route::get('/teachers/{teacher_id}/dashboard/timetable', [TeacherDashboardController::class, 'timetableForToday']);
         Route::get('/teachers/{teacher_id}/dashboard/timetable/{timetable_id}', [TeacherDashboardController::class, 'timetableDetails']);
