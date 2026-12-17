@@ -10,7 +10,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ClassroomAi
 {
-    public function syncTeacher(array $teacher, ?Closure $planFallback = null): array
+    public function syncTeacher(array $teacher, ?Closure $planFallback = null, ?Closure $setupPassword = null): array
     {
         $config = config('services.classroom_ai');
         $url = rtrim((string) $config['base_url'], '/');
@@ -30,18 +30,28 @@ class ClassroomAi
 
             $token = $auth->json('access_token');
             if (!$auth->successful() || !is_string($token) || trim($token) === '') {
+                if ($auth->status() === 401) {
+                    throw new HttpException(502, 'Classroom AI rejected the backend client credentials. Verify the client ID and secret for the configured Classroom AI environment.');
+                }
                 $status = in_array($auth->status(), [429, 503], true) ? $auth->status() : 502;
                 throw new HttpException($status, 'Classroom AI authentication is currently unavailable.');
             }
 
             $http->withToken($token);
             $response = $http->post('integration/teachers', $teacher);
-            if ($planFallback !== null && $response->status() === 400) {
-                $defaults = $planFallback($this->teacherValidationField($response));
-                if ($defaults) {
-                    $teacher += $defaults;
-                    $response = $http->post('integration/teachers', $teacher);
+            for ($retry = 0; $retry < 2 && $response->status() === 400; $retry++) {
+                $field = $this->teacherValidationField($response);
+                if ($setupPassword !== null && !isset($teacher['password']) && $field === 'password'
+                    && $response->json('code') === 'MISSING_REQUIRED_FIELDS') {
+                    $defaults = ['password' => $setupPassword()];
+                } else {
+                    $defaults = $planFallback !== null ? $planFallback($field, $teacher) : [];
                 }
+                if (!array_diff_key($defaults, $teacher)) {
+                    break;
+                }
+                $teacher += $defaults;
+                $response = $http->post('integration/teachers', $teacher);
             }
         } catch (ConnectionException) {
             throw new HttpException(502, 'Could not connect to Classroom AI.');
