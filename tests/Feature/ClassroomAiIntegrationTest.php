@@ -196,6 +196,24 @@ class ClassroomAiIntegrationTest extends TestCase
             ->assertExactJson(['message' => 'Classroom AI rejected the teacher profile phone. Check the teacher record and retry.']);
     }
 
+    public function test_plan_date_rejections_identify_omitted_dates(): void
+    {
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::response([
+                'code' => 'INVALID_PAYLOAD', 'message' => 'Invalid planEndDate.',
+            ], 400),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active', 'planStartDate' => '2026-12-17'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Classroom AI rejected the plan dates. Include planEndDate in YYYY-MM-DD format and retry.']);
+
+        $this->putJson(self::SYNC, ['status' => 'Active', 'planStartDate' => '2026-12-17', 'planEndDate' => '2027-03-31'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Classroom AI rejected planEndDate. Verify this date against the Classroom AI plan for this teacher.']);
+    }
+
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
     {
         (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
