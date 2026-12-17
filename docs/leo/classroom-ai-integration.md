@@ -36,7 +36,7 @@ This first-time provisioning request uses an example course code and password.
 }
 ```
 
-Use course codes issued by Classroom AI when setting a plan. When both dates are omitted and Classroom AI rejects the request for plan dates, EvolvU retries once using the start and end dates saved for the login session's academic year. If the teacher has a different plan window, send both dates in `YYYY-MM-DD` format. Supply a separate Classroom AI password on first sync and omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
+On first sync, EvolvU sends the issued course codes and defaults omitted plan dates to the login session's academic year when a course is known. If the teacher has a different plan window, send both dates in `YYYY-MM-DD` format. Supply a separate Classroom AI password on first manual sync when automatic onboarding has not already prepared one. Omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
 
 To let automatic sync supply missing course codes, set `CLASSROOM_AI_COURSES_BY_GRADE` in the backend `.env`. Use each EvolvU school short code and its exact class names as keys. Replace the example value with a course code approved by Classroom AI for that school and grade.
 

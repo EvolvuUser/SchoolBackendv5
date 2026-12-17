@@ -35,6 +35,11 @@ class ClassroomAiIntegrationTest extends TestCase
         Http::preventStrayRequests();
         DB::statement('CREATE TABLE school_settings (short_name TEXT, is_active TEXT)');
         DB::insert("INSERT INTO school_settings VALUES ('DEMO', 'Y')");
+        DB::statement('CREATE TABLE settings (academic_yr TEXT, academic_yr_from TEXT, academic_yr_to TEXT, active TEXT)');
+        DB::table('settings')->insert([
+            ['academic_yr' => '2025-2026', 'academic_yr_from' => '2025-04-01', 'academic_yr_to' => '2026-03-31', 'active' => 'N'],
+            ['academic_yr' => '2026-2027', 'academic_yr_from' => '2026-04-01', 'academic_yr_to' => '2027-03-31', 'active' => 'Y'],
+        ]);
         DB::statement('CREATE TABLE teacher (teacher_id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, IsDelete TEXT)');
         (require database_path('migrations/2026_12_17_120000_add_classroom_ai_access_to_teacher_table.php'))->up();
         DB::statement('CREATE TABLE subject (teacher_id INTEGER, academic_yr TEXT, class_id INTEGER, section_id INTEGER, sm_id INTEGER)');
@@ -74,6 +79,7 @@ class ClassroomAiIntegrationTest extends TestCase
             'name' => 'Test Teacher', 'email' => 'teacher@example.test', 'grade' => ['10'],
             'section' => ['A'], 'subject' => ['Maths'], 'board' => 'CBSE', 'phone' => '9876543210',
             'password' => 'Dummy!123', 'planCourses' => ['CLASS_10'],
+            'planStartDate' => '2026-04-01', 'planEndDate' => '2027-03-31',
         ], $requests[1]->data());
         $this->assertArrayNotHasKey('password', $requests[3]->data());
         $this->assertArrayNotHasKey('planCourses', $requests[3]->data());
@@ -216,11 +222,6 @@ class ClassroomAiIntegrationTest extends TestCase
 
     public function test_sync_retries_missing_plan_dates_using_the_selected_school_year(): void
     {
-        DB::statement('CREATE TABLE settings (academic_yr TEXT, academic_yr_from TEXT, academic_yr_to TEXT, active TEXT)');
-        DB::table('settings')->insert([
-            ['academic_yr' => '2025-2026', 'academic_yr_from' => '2025-04-01', 'academic_yr_to' => '2026-03-31', 'active' => 'N'],
-            ['academic_yr' => '2026-2027', 'academic_yr_from' => '2026-04-01', 'academic_yr_to' => '2027-03-31', 'active' => 'Y'],
-        ]);
         Http::fake([
             self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
             self::URL . '/integration/teachers' => Http::sequence()
@@ -242,7 +243,7 @@ class ClassroomAiIntegrationTest extends TestCase
         $this->assertTrue($requests[2]->hasHeader('Authorization', 'Bearer fake-access-token'));
     }
 
-    public function test_sync_uses_only_the_configured_courses_for_the_teachers_school_and_grade(): void
+    public function test_first_sync_sends_configured_courses_and_dates_for_the_teachers_school_and_grade(): void
     {
         config(['services.classroom_ai.courses_by_grade' => [
             'DEMO' => ['10' => ['DEMO_GRADE_10'], '11' => ['DEMO_GRADE_11']],
@@ -251,7 +252,6 @@ class ClassroomAiIntegrationTest extends TestCase
         Http::fake([
             self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
             self::URL . '/integration/teachers' => Http::sequence()
-                ->push(['code' => 'MISSING_REQUIRED_FIELDS', 'message' => 'planCourses is required.'], 400)
                 ->push(['success' => true, 'teacher' => [
                     'externalTeacherId' => 'DEMO:7', 'teacherId' => 'provider-7', 'access' => 'enabled',
                 ]])
@@ -259,17 +259,37 @@ class ClassroomAiIntegrationTest extends TestCase
         ]);
 
         $dates = ['planStartDate' => '2026-04-01', 'planEndDate' => '2027-03-31'];
-        $this->putJson(self::SYNC, ['status' => 'Active'] + $dates)
+        $this->putJson(self::SYNC, ['status' => 'Active'])
             ->assertOk()->assertJsonPath('data.access', 'enabled');
         $this->putJson(self::SYNC, ['status' => 'Active', 'planCourses' => ['EXPLICIT_CODE']] + $dates)
             ->assertUnprocessable()
             ->assertExactJson(['message' => 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.']);
 
         $requests = Http::recorded(fn (Request $request) => $request->url() === self::URL . '/integration/teachers')->pluck(0);
-        $this->assertCount(3, $requests);
-        $this->assertArrayNotHasKey('planCourses', $requests[0]->data());
-        $this->assertSame(['DEMO_GRADE_10'], $requests[1]['planCourses']);
-        $this->assertSame(['EXPLICIT_CODE'], $requests[2]['planCourses']);
+        $this->assertCount(2, $requests);
+        $this->assertSame(['DEMO_GRADE_10'], $requests[0]['planCourses']);
+        $this->assertSame($dates, array_intersect_key($requests[0]->data(), $dates));
+        $this->assertSame(['EXPLICIT_CODE'], $requests[1]['planCourses']);
+    }
+
+    public function test_missing_course_mapping_identifies_the_school_and_assigned_classes(): void
+    {
+        config(['services.classroom_ai.courses_by_grade' => ['DEMO' => ['11' => ['DEMO_GRADE_11']]]]);
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::response([
+                'code' => 'MISSING_REQUIRED_FIELDS', 'message' => 'planCourses is required.',
+            ], 400),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active'])
+            ->assertUnprocessable()
+            ->assertExactJson([
+                'message' => 'Classroom AI requires course codes for the assigned classes in DEMO (10).'
+                    . ' Send planCourses or configure approved course codes for these classes.',
+            ]);
+
+        Http::assertSentCount(2);
     }
 
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
