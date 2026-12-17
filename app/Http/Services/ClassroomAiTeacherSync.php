@@ -22,6 +22,11 @@ class ClassroomAiTeacherSync
         return in_array($school, config('services.classroom_ai.schools'), true);
     }
 
+    public function canManageTeachers(?string $role): bool
+    {
+        return in_array($role, ['A', 'M', 'U'], true);
+    }
+
     public function matchesConnectedSchool(string $school): bool
     {
         return $school === DB::table('school_settings')->where('is_active', 'Y')->value('short_name');
@@ -29,7 +34,7 @@ class ClassroomAiTeacherSync
 
     public function prepareNewTeacher(Teacher $teacher, ?string $school, ?string $role, ?string $actorRole): void
     {
-        if ($role !== 'T' || !in_array($actorRole, ['A', 'M', 'U'], true)
+        if ($role !== 'T' || !$this->canManageTeachers($actorRole)
             || !$this->enabledForSchool($school) || !$this->matchesConnectedSchool($school)) {
             return;
         }

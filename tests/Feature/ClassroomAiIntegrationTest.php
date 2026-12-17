@@ -102,6 +102,27 @@ class ClassroomAiIntegrationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_session_exposes_manual_sync_permission_for_enabled_school_admins(): void
+    {
+        JWTAuth::swap(\Mockery::mock(\Tymon\JWTAuth\JWTAuth::class));
+        $claims = collect(['short_name' => 'DEMO']);
+        JWTAuth::shouldReceive('parseToken')->andReturnSelf();
+        JWTAuth::shouldReceive('authenticate')->andReturnUsing(fn () => auth('api')->user());
+        JWTAuth::shouldReceive('getPayload')->andReturn($claims);
+
+        $this->getJson('/api/sessionData')->assertOk()->assertJsonPath('can_sync_classroom_ai_teachers', true);
+
+        $this->signIn('T');
+        $this->getJson('/api/sessionData')->assertOk()->assertJsonPath('can_sync_classroom_ai_teachers', false);
+
+        $this->signIn('A');
+        $claims->put('short_name', 'HSCS');
+        $this->getJson('/api/sessionData')->assertOk()->assertJsonPath('can_sync_classroom_ai_teachers', false);
+
+        $claims->put('short_name', 'DEMO')->put('impersonation', true);
+        $this->getJson('/api/sessionData')->assertOk()->assertJsonPath('can_sync_classroom_ai_teachers', false);
+    }
+
     public function test_sync_stops_when_the_connected_database_belongs_to_a_different_school(): void
     {
         DB::table('school_settings')->update(['short_name' => 'JPS']);
