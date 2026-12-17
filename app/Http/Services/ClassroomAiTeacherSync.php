@@ -110,10 +110,9 @@ class ClassroomAiTeacherSync
                 }
             }
 
-            $useDefaultDates = $enable && !isset($payload['planStartDate']) && !isset($payload['planEndDate']);
             $result = $this->classroomAi->syncTeacher(
                 $payload,
-                $useDefaultDates ? fn () => $this->academicYearPlanDates($academicYear) : null,
+                $enable ? fn (?string $field) => $this->planFallback($field, $school, $academicYear, $payload) : null,
             );
             if ($enable !== ($result['access'] === 'enabled')) {
                 throw new HttpException(502, 'Classroom AI did not confirm the requested access state.');
@@ -126,6 +125,40 @@ class ClassroomAiTeacherSync
 
             return $result;
         });
+    }
+
+    private function planFallback(?string $field, string $school, string $academicYear, array $payload): array
+    {
+        $datesOmitted = !isset($payload['planStartDate']) && !isset($payload['planEndDate']);
+        $coursesOmitted = !isset($payload['planCourses']);
+        $vendorNeedsDates = in_array($field, ['planstartdate', 'planenddate'], true) && $datesOmitted;
+        $vendorNeedsCourses = $field === 'plancourses' && $coursesOmitted;
+
+        if (!$vendorNeedsDates && !$vendorNeedsCourses) {
+            return [];
+        }
+
+        $defaults = [];
+        if ($coursesOmitted) {
+            $schoolCourses = config('services.classroom_ai.courses_by_grade', [])[$school] ?? [];
+            $courses = collect($payload['grade'])
+                ->flatMap(static fn ($grade) => (array) ($schoolCourses[$grade] ?? []))
+                ->filter(static fn ($code) => is_string($code) && trim($code) !== '')
+                ->map(static fn (string $code) => trim($code))
+                ->unique()->values()->all();
+            if ($courses) {
+                $defaults['planCourses'] = $courses;
+            } elseif ($vendorNeedsCourses) {
+                return [];
+            }
+        }
+
+        $dates = $datesOmitted ? $this->academicYearPlanDates($academicYear) : [];
+        if ($vendorNeedsDates && !$dates) {
+            return [];
+        }
+
+        return $defaults + $dates;
     }
 
     private function academicYearPlanDates(string $academicYear): array

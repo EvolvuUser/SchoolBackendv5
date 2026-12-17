@@ -242,6 +242,36 @@ class ClassroomAiIntegrationTest extends TestCase
         $this->assertTrue($requests[2]->hasHeader('Authorization', 'Bearer fake-access-token'));
     }
 
+    public function test_sync_uses_only_the_configured_courses_for_the_teachers_school_and_grade(): void
+    {
+        config(['services.classroom_ai.courses_by_grade' => [
+            'DEMO' => ['10' => ['DEMO_GRADE_10'], '11' => ['DEMO_GRADE_11']],
+            'SACS' => ['10' => ['SACS_GRADE_10']],
+        ]]);
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::sequence()
+                ->push(['code' => 'MISSING_REQUIRED_FIELDS', 'message' => 'planCourses is required.'], 400)
+                ->push(['success' => true, 'teacher' => [
+                    'externalTeacherId' => 'DEMO:7', 'teacherId' => 'provider-7', 'access' => 'enabled',
+                ]])
+                ->push(['code' => 'INVALID_PAYLOAD', 'message' => 'Invalid planCourses.'], 400),
+        ]);
+
+        $dates = ['planStartDate' => '2026-04-01', 'planEndDate' => '2027-03-31'];
+        $this->putJson(self::SYNC, ['status' => 'Active'] + $dates)
+            ->assertOk()->assertJsonPath('data.access', 'enabled');
+        $this->putJson(self::SYNC, ['status' => 'Active', 'planCourses' => ['EXPLICIT_CODE']] + $dates)
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.']);
+
+        $requests = Http::recorded(fn (Request $request) => $request->url() === self::URL . '/integration/teachers')->pluck(0);
+        $this->assertCount(3, $requests);
+        $this->assertArrayNotHasKey('planCourses', $requests[0]->data());
+        $this->assertSame(['DEMO_GRADE_10'], $requests[1]['planCourses']);
+        $this->assertSame(['EXPLICIT_CODE'], $requests[2]['planCourses']);
+    }
+
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
     {
         (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
