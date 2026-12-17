@@ -2,10 +2,12 @@
 
 namespace App\Http\Services;
 
+use App\Models\Setting;
 use App\Models\Teacher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -108,7 +110,11 @@ class ClassroomAiTeacherSync
                 }
             }
 
-            $result = $this->classroomAi->syncTeacher($payload);
+            $useDefaultDates = $enable && !isset($payload['planStartDate']) && !isset($payload['planEndDate']);
+            $result = $this->classroomAi->syncTeacher(
+                $payload,
+                $useDefaultDates ? fn () => $this->academicYearPlanDates($academicYear) : null,
+            );
             if ($enable !== ($result['access'] === 'enabled')) {
                 throw new HttpException(502, 'Classroom AI did not confirm the requested access state.');
             }
@@ -120,6 +126,23 @@ class ClassroomAiTeacherSync
 
             return $result;
         });
+    }
+
+    private function academicYearPlanDates(string $academicYear): array
+    {
+        $settings = Setting::query()->where('academic_yr', $academicYear)
+            ->orderByDesc('active')->first(['academic_yr_from', 'academic_yr_to']);
+        $dates = [
+            'planStartDate' => $settings?->academic_yr_from,
+            'planEndDate' => $settings?->academic_yr_to,
+        ];
+
+        $validator = Validator::make($dates, [
+            'planStartDate' => ['required', 'date_format:Y-m-d'],
+            'planEndDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:planStartDate'],
+        ]);
+
+        return $validator->passes() ? $dates : [];
     }
 
     private function profile(Teacher $teacher, ?string $academicYear): array

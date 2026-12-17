@@ -36,7 +36,7 @@ This first-time provisioning request uses an example course code and password.
 }
 ```
 
-Use course codes issued by Classroom AI when setting a plan. The dates are optional. Supply a separate Classroom AI password on first sync and omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
+Use course codes issued by Classroom AI when setting a plan. When both dates are omitted and Classroom AI rejects the request for plan dates, EvolvU retries once using the start and end dates saved for the login session's academic year. If the teacher has a different plan window, send both dates in `YYYY-MM-DD` format. Supply a separate Classroom AI password on first sync and omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
 
 To stop access, submit `{"status":"Cancelled"}` to the same route. `Halted` and `Expired` also disable access. The response under `data` includes the external teacher ID, Classroom AI teacher ID, access state, and whether Classroom AI reported sending email. `access: "none"` means Classroom AI found no synced teacher to disable.
 
