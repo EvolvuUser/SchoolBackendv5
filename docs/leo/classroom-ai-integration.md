@@ -38,6 +38,14 @@ This first-time provisioning request uses an example course code and password.
 
 Use course codes issued by Classroom AI when setting a plan. When both dates are omitted and Classroom AI rejects the request for plan dates, EvolvU retries once using the start and end dates saved for the login session's academic year. If the teacher has a different plan window, send both dates in `YYYY-MM-DD` format. Supply a separate Classroom AI password on first sync and omit `password` on later updates to keep the existing password. The server builds `externalTeacherId` from the school short code and teacher ID, such as `DEMO:7`. It includes the teacher profile and the grades, sections, and subjects from the login session's academic year. The same external ID is used for subsequent access changes.
 
+To let automatic sync supply missing course codes, set `CLASSROOM_AI_COURSES_BY_GRADE` in the backend `.env`. Use each EvolvU school short code and its exact class names as keys. Replace the example value with a course code approved by Classroom AI for that school and grade.
+
+```dotenv
+CLASSROOM_AI_COURSES_BY_GRADE='{"SACS":{"10":["VENDOR_APPROVED_CODE"]}}'
+```
+
+After a plan validation error, EvolvU retries once with the applicable configured courses and academic-year dates. Explicit values sent in the sync request take priority.
+
 To stop access, submit `{"status":"Cancelled"}` to the same route. `Halted` and `Expired` also disable access. The response under `data` includes the external teacher ID, Classroom AI teacher ID, access state, and whether Classroom AI reported sending email. `access: "none"` means Classroom AI found no synced teacher to disable.
 
 In-app content launch requires a vendor endpoint that accepts a teacher identity, grade, and subject and returns a launch URL. The published specification covers provisioning and access changes. [Classroom AI OpenAPI specification](https://www.classroom-ai.net/api/v1/api-docs/swagger.json)

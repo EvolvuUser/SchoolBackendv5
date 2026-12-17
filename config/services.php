@@ -43,5 +43,6 @@ return [
         'client_id' => env('CLASSROOM_AI_CLIENT_ID'),
         'client_secret' => env('CLASSROOM_AI_CLIENT_SECRET'),
         'schools' => array_filter(array_map('trim', explode(',', env('CLASSROOM_AI_SCHOOLS', '')))),
+        'courses_by_grade' => json_decode((string) env('CLASSROOM_AI_COURSES_BY_GRADE', '{}'), true) ?? [],
     ],
 ];

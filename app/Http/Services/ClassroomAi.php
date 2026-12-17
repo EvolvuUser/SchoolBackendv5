@@ -10,7 +10,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ClassroomAi
 {
-    public function syncTeacher(array $teacher, ?Closure $defaultPlanDates = null): array
+    public function syncTeacher(array $teacher, ?Closure $planFallback = null): array
     {
         $config = config('services.classroom_ai');
         $url = rtrim((string) $config['base_url'], '/');
@@ -36,11 +36,10 @@ class ClassroomAi
 
             $http->withToken($token);
             $response = $http->post('integration/teachers', $teacher);
-            if ($defaultPlanDates !== null && $response->status() === 400
-                && in_array($this->teacherValidationField($response), ['planstartdate', 'planenddate'], true)) {
-                $dates = $defaultPlanDates();
-                if ($dates) {
-                    $teacher += $dates;
+            if ($planFallback !== null && $response->status() === 400) {
+                $defaults = $planFallback($this->teacherValidationField($response));
+                if ($defaults) {
+                    $teacher += $defaults;
                     $response = $http->post('integration/teachers', $teacher);
                 }
             }
@@ -96,7 +95,9 @@ class ClassroomAi
             'name', 'email', 'phone' => 'Classroom AI rejected the teacher profile ' . $field . '. Check the teacher record and retry.',
             'grade', 'section', 'subject' => 'Classroom AI rejected the teacher ' . $field . '. Check the subject allotment and retry.',
             'board' => 'Classroom AI rejected the teacher curriculum board.',
-            'plancourses' => 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.',
+            'plancourses' => isset($teacher['planCourses'])
+                ? 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.'
+                : 'Classroom AI requires course codes for this teacher. Send planCourses or configure the approved course codes for this school and grade.',
             'planstartdate' => $this->planDateValidationMessage($teacher, 'planStartDate'),
             'planenddate' => $this->planDateValidationMessage($teacher, 'planEndDate'),
             default => $response->json('code') === 'MISSING_REQUIRED_FIELDS'
