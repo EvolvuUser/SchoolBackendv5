@@ -44,6 +44,8 @@ To let automatic sync supply missing course codes, set `CLASSROOM_AI_COURSES_BY_
 CLASSROOM_AI_COURSES_BY_GRADE='{"SACS":{"10":["VENDOR_APPROVED_CODE"]}}'
 ```
 
+Use `"*"` as the class key to apply a school-wide fallback. A mapping for a specific class takes priority. The same course applies to any subject assigned to a teacher in a class that uses the fallback.
+
 After a plan validation error, EvolvU retries once with the applicable configured courses and academic-year dates. Explicit values sent in the sync request take priority.
 
 To stop access, submit `{"status":"Cancelled"}` to the same route. `Halted` and `Expired` also disable access. The response under `data` includes the external teacher ID, Classroom AI teacher ID, access state, and whether Classroom AI reported sending email. `access: "none"` means Classroom AI found no synced teacher to disable.

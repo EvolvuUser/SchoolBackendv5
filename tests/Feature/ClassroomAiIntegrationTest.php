@@ -292,6 +292,29 @@ class ClassroomAiIntegrationTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_school_course_fallback_applies_to_every_unmapped_class_and_its_subjects(): void
+    {
+        config(['services.classroom_ai.courses_by_grade' => [
+            'DEMO' => ['*' => ['CLASS_10'], '10' => ['SPECIFIC_CODE']],
+            'SACS' => ['*' => ['OTHER_SCHOOL_CODE']],
+        ]]);
+        DB::table('class')->insert(['class_id' => 3, 'name' => '5']);
+        DB::table('subject')->insert([
+            ['teacher_id' => 7, 'academic_yr' => '2026-2027', 'class_id' => 2, 'section_id' => 2, 'sm_id' => 2],
+            ['teacher_id' => 7, 'academic_yr' => '2026-2027', 'class_id' => 3, 'section_id' => 2, 'sm_id' => 1],
+        ]);
+        $this->fakeVendor('enabled');
+
+        $this->putJson(self::SYNC, ['status' => 'Active', 'password' => 'ExampleOnly!438'])->assertOk();
+
+        $requests = Http::recorded(fn (Request $request) => $request->url() === self::URL . '/integration/teachers');
+        $this->assertCount(1, $requests);
+        $payload = $requests->first()[0]->data();
+        $this->assertEqualsCanonicalizing(['10', '11', '5'], $payload['grade']);
+        $this->assertEqualsCanonicalizing(['Maths', 'Physics'], $payload['subject']);
+        $this->assertEqualsCanonicalizing(['SPECIFIC_CODE', 'CLASS_10'], $payload['planCourses']);
+    }
+
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
     {
         (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
