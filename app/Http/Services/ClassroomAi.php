@@ -40,7 +40,7 @@ class ClassroomAi
 
         if (!$response->successful() || $response->json('success') !== true) {
             [$status, $message] = match ($response->status()) {
-                400 => [422, $this->teacherValidationMessage($response, isset($teacher['password']))],
+                400 => [422, $this->teacherValidationMessage($response, $teacher)],
                 409 => [409, 'The teacher email already belongs to another Classroom AI account.'],
                 429 => [429, 'Classroom AI rate limit reached. Try again later.'],
                 503 => [503, 'Classroom AI is temporarily unavailable.'],
@@ -66,7 +66,7 @@ class ClassroomAi
         ];
     }
 
-    private function teacherValidationMessage(Response $response, bool $hasPassword): string
+    private function teacherValidationMessage(Response $response, array $teacher): string
     {
         $vendorMessage = $response->json('message');
         $field = is_string($vendorMessage) && preg_match(
@@ -76,17 +76,29 @@ class ClassroomAi
         ) ? strtolower($matches[1]) : null;
 
         return match ($field) {
-            'password' => $hasPassword
+            'password' => isset($teacher['password'])
                 ? 'Classroom AI rejected the setup password. Use at least 8 characters with uppercase, lowercase, a number, and a supported special character such as !.'
                 : 'Classroom AI requires a setup password for this teacher. Include password in the sync request.',
             'name', 'email', 'phone' => 'Classroom AI rejected the teacher profile ' . $field . '. Check the teacher record and retry.',
             'grade', 'section', 'subject' => 'Classroom AI rejected the teacher ' . $field . '. Check the subject allotment and retry.',
             'board' => 'Classroom AI rejected the teacher curriculum board.',
             'plancourses' => 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.',
-            'planstartdate', 'planenddate' => 'Classroom AI rejected the plan dates. Check the start and end dates and retry.',
+            'planstartdate' => $this->planDateValidationMessage($teacher, 'planStartDate'),
+            'planenddate' => $this->planDateValidationMessage($teacher, 'planEndDate'),
             default => $response->json('code') === 'MISSING_REQUIRED_FIELDS'
                 ? 'Classroom AI requires additional teacher details. Check the teacher profile, subject allotment, and first-time setup password.'
                 : 'Classroom AI rejected the teacher details. Check the teacher profile, subject allotment, and any selected plan.',
         };
+    }
+
+    private function planDateValidationMessage(array $teacher, string $field): string
+    {
+        $missing = array_diff(['planStartDate', 'planEndDate'], array_keys($teacher));
+
+        if ($missing) {
+            return 'Classroom AI rejected the plan dates. Include ' . implode(' and ', $missing) . ' in YYYY-MM-DD format and retry.';
+        }
+
+        return 'Classroom AI rejected ' . $field . '. Verify this date against the Classroom AI plan for this teacher.';
     }
 }
