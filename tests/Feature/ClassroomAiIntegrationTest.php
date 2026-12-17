@@ -36,11 +36,12 @@ class ClassroomAiIntegrationTest extends TestCase
         DB::statement('CREATE TABLE school_settings (short_name TEXT, is_active TEXT)');
         DB::insert("INSERT INTO school_settings VALUES ('DEMO', 'Y')");
         DB::statement('CREATE TABLE teacher (teacher_id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, IsDelete TEXT)');
+        (require database_path('migrations/2026_12_17_120000_add_classroom_ai_access_to_teacher_table.php'))->up();
         DB::statement('CREATE TABLE subject (teacher_id INTEGER, academic_yr TEXT, class_id INTEGER, section_id INTEGER, sm_id INTEGER)');
         DB::statement('CREATE TABLE class (class_id INTEGER, name TEXT)');
         DB::statement('CREATE TABLE section (section_id INTEGER, name TEXT)');
         DB::statement('CREATE TABLE subject_master (sm_id INTEGER, name TEXT)');
-        DB::insert("INSERT INTO teacher VALUES (7, 'Test Teacher', 'teacher@example.test', '9876543210', 'N')");
+        DB::insert("INSERT INTO teacher (teacher_id, name, email, phone, IsDelete) VALUES (7, 'Test Teacher', 'teacher@example.test', '9876543210', 'N')");
         DB::insert("INSERT INTO class VALUES (1, '10'), (2, '11')");
         DB::insert("INSERT INTO section VALUES (1, 'A'), (2, 'B')");
         DB::insert("INSERT INTO subject_master VALUES (1, 'Maths'), (2, 'Physics')");
@@ -89,6 +90,40 @@ class ClassroomAiIntegrationTest extends TestCase
 
         Http::assertSent(fn (Request $request) => $request->url() === self::URL . '/integration/teachers'
             && $request->data() === ['externalTeacherId' => 'DEMO:7', 'status' => 'Cancelled']);
+    }
+
+    public function test_staff_endpoints_show_the_last_confirmed_teacher_access(): void
+    {
+        (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
+        DB::statement('ALTER TABLE teacher ADD COLUMN teacher_image_name TEXT');
+        DB::statement("ALTER TABLE teacher ADD COLUMN designation TEXT DEFAULT 'Teacher'");
+        DB::statement('CREATE TABLE user_master (reg_id INTEGER, role_id TEXT)');
+        DB::statement('CREATE TABLE class_teachers (teacher_id INTEGER, class_id INTEGER, section_id INTEGER, academic_yr TEXT)');
+        $this->app->instance('global_variables', ['parent_app_url' => '', 'codeigniter_app_url' => '']);
+        JWTAuth::shouldReceive('parseToken')->andReturnSelf();
+        JWTAuth::shouldReceive('authenticate')->andReturn((object) ['role_id' => 'A']);
+        $teacher = Teacher::findOrFail(7);
+        $teacher->classroom_ai_pending_password = 'ExampleOnly!438';
+        $teacher->save();
+
+        $this->getJson('/api/teachers/7')->assertOk()->assertJsonPath('teacher.classroom_ai_access', null)
+            ->assertJsonMissingPath('teacher.classroom_ai_pending_password');
+        $this->getJson('/api/staff_list')->assertOk()->assertJsonPath('0.classroom_ai_access', null)
+            ->assertJsonMissingPath('0.classroom_ai_pending_password');
+
+        $vendorTeacher = ['externalTeacherId' => 'DEMO:7', 'teacherId' => 'provider-7'];
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::sequence()
+                ->push(['success' => true, 'teacher' => $vendorTeacher + ['access' => 'enabled']])
+                ->push(['success' => true, 'teacher' => $vendorTeacher + ['access' => 'disabled']]),
+        ]);
+        $this->putJson(self::SYNC, ['status' => 'Active'])->assertOk();
+        $this->getJson('/api/teachers/7')->assertOk()->assertJsonPath('teacher.classroom_ai_access', 'enabled');
+        $this->getJson('/api/staff_list')->assertOk()->assertJsonPath('0.classroom_ai_access', 'enabled');
+
+        $this->putJson(self::SYNC, ['status' => 'Cancelled'])->assertOk();
+        $this->getJson('/api/staff_list')->assertOk()->assertJsonPath('0.classroom_ai_access', 'disabled');
     }
 
     public function test_teacher_role_and_schools_without_the_integration_cannot_sync(): void
@@ -195,8 +230,10 @@ class ClassroomAiIntegrationTest extends TestCase
         $this->withToken('school-token');
         $this->putJson('/api/update_subject_Alloted/30', ['teacher_id' => 8])->assertOk();
         $this->assertSame($password, Teacher::findOrFail(8)->classroom_ai_pending_password);
+        $this->assertNull(Teacher::findOrFail(8)->classroom_ai_access);
         $this->putJson('/api/update_subject_Alloted/30', ['teacher_id' => 8])->assertOk();
         $this->assertNull(Teacher::findOrFail(8)->classroom_ai_pending_password);
+        $this->assertSame('enabled', Teacher::findOrFail(8)->classroom_ai_access);
         $this->putJson('/api/update_subject_Alloted/30', ['teacher_id' => 8])->assertOk();
 
         $requests = Http::recorded(fn (Request $request) => $request->url() === self::URL . '/integration/teachers')->pluck(0);

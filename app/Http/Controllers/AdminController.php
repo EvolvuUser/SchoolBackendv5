@@ -2139,7 +2139,7 @@ class AdminController extends Controller
             $globalVariables = App::make('global_variables');
             $parent_app_url = $globalVariables['parent_app_url'];
             $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
-            $stafflist = DB::table('teacher')
+            $stafflist = Teacher::query()
                 ->where('teacher.designation', '!=', 'Caretaker')
                 ->select('teacher.*')
                 ->get();
@@ -2162,6 +2162,7 @@ class AdminController extends Controller
             // Attach classes + fix image URL
             $stafflist = $stafflist->map(function ($staff) use ($classMappings, $codeigniter_app_url) {
                 $concatprojecturl = $codeigniter_app_url . 'uploads/teacher_image/';
+                $staff->classroom_ai_access ??= null;
 
                 // Fix image path
                 $staff->teacher_image_name = $staff->teacher_image_name
@@ -2188,10 +2189,13 @@ class AdminController extends Controller
     {
         try {
             // Find the teacher by ID
-            $teacher = DB::table('teacher')
+            $teacher = Teacher::query()
                 ->where('teacher.teacher_id', $id)
                 ->select('teacher.*')  // or any user fields you need
                 ->first();
+            if ($teacher) {
+                $teacher->classroom_ai_access ??= null;
+            }
             $globalVariables = App::make('global_variables');
             $parent_app_url = $globalVariables['parent_app_url'];
             $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
