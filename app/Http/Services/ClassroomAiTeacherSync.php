@@ -178,7 +178,7 @@ class ClassroomAiTeacherSync
         $schoolCourses = config('services.classroom_ai.courses_by_grade', [])[$school] ?? [];
 
         return collect($grades)
-            ->flatMap(static fn ($grade) => (array) ($schoolCourses[$grade] ?? []))
+            ->flatMap(static fn ($grade) => (array) ($schoolCourses[$grade] ?? $schoolCourses['*'] ?? []))
             ->filter(static fn ($code) => is_string($code) && trim($code) !== '')
             ->map(static fn (string $code) => trim($code))
             ->unique()->values()->all();
