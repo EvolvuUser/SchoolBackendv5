@@ -2,6 +2,7 @@
 
 namespace App\Http\Services;
 
+use Closure;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -9,7 +10,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ClassroomAi
 {
-    public function syncTeacher(array $teacher): array
+    public function syncTeacher(array $teacher, ?Closure $defaultPlanDates = null): array
     {
         $config = config('services.classroom_ai');
         $url = rtrim((string) $config['base_url'], '/');
@@ -33,7 +34,16 @@ class ClassroomAi
                 throw new HttpException($status, 'Classroom AI authentication is currently unavailable.');
             }
 
-            $response = $http->withToken($token)->post('integration/teachers', $teacher);
+            $http->withToken($token);
+            $response = $http->post('integration/teachers', $teacher);
+            if ($defaultPlanDates !== null && $response->status() === 400
+                && in_array($this->teacherValidationField($response), ['planstartdate', 'planenddate'], true)) {
+                $dates = $defaultPlanDates();
+                if ($dates) {
+                    $teacher += $dates;
+                    $response = $http->post('integration/teachers', $teacher);
+                }
+            }
         } catch (ConnectionException) {
             throw new HttpException(502, 'Could not connect to Classroom AI.');
         }
@@ -66,15 +76,19 @@ class ClassroomAi
         ];
     }
 
-    private function teacherValidationMessage(Response $response, array $teacher): string
+    private function teacherValidationField(Response $response): ?string
     {
         $vendorMessage = $response->json('message');
-        $field = is_string($vendorMessage) && preg_match(
+        return is_string($vendorMessage) && preg_match(
             '/\b(password|name|email|phone|grade|section|subject|board|planCourses|planStartDate|planEndDate)\b/i',
             $vendorMessage,
             $matches,
         ) ? strtolower($matches[1]) : null;
+    }
 
+    private function teacherValidationMessage(Response $response, array $teacher): string
+    {
+        $field = $this->teacherValidationField($response);
         return match ($field) {
             'password' => isset($teacher['password'])
                 ? 'Classroom AI rejected the setup password. Use at least 8 characters with uppercase, lowercase, a number, and a supported special character such as !.'

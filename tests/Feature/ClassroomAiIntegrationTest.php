@@ -214,6 +214,34 @@ class ClassroomAiIntegrationTest extends TestCase
             ->assertExactJson(['message' => 'Classroom AI rejected planEndDate. Verify this date against the Classroom AI plan for this teacher.']);
     }
 
+    public function test_sync_retries_missing_plan_dates_using_the_selected_school_year(): void
+    {
+        DB::statement('CREATE TABLE settings (academic_yr TEXT, academic_yr_from TEXT, academic_yr_to TEXT, active TEXT)');
+        DB::table('settings')->insert([
+            ['academic_yr' => '2025-2026', 'academic_yr_from' => '2025-04-01', 'academic_yr_to' => '2026-03-31', 'active' => 'N'],
+            ['academic_yr' => '2026-2027', 'academic_yr_from' => '2026-04-01', 'academic_yr_to' => '2027-03-31', 'active' => 'Y'],
+        ]);
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::sequence()
+                ->push(['code' => 'INVALID_PAYLOAD', 'message' => 'planStartDate and planEndDate are required.'], 400)
+                ->push(['success' => true, 'teacher' => [
+                    'externalTeacherId' => 'DEMO:7', 'teacherId' => 'provider-7', 'access' => 'enabled',
+                ]]),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active', 'password' => 'ExampleOnly!438'])
+            ->assertOk()->assertJsonPath('data.access', 'enabled');
+
+        $requests = Http::recorded()->pluck(0);
+        $this->assertCount(3, $requests);
+        $this->assertArrayNotHasKey('planStartDate', $requests[1]->data());
+        $this->assertSame($requests[1]->data() + [
+            'planStartDate' => '2026-04-01', 'planEndDate' => '2027-03-31',
+        ], $requests[2]->data());
+        $this->assertTrue($requests[2]->hasHeader('Authorization', 'Bearer fake-access-token'));
+    }
+
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
     {
         (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
