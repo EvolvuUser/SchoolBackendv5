@@ -22,6 +22,8 @@ Call `PUT /api/classroom-ai/teachers/{teacherId}` with the school's EvolvU admin
 
 To decide whether to show the manual **Sync to Classroom AI** button, call `GET /api/sessionData` with the same bearer token. Show the button when the top-level `can_sync_classroom_ai_teachers` flag is `true`.
 
+Apply the `add_classroom_ai_access_to_teacher_table` migration to record the last access state confirmed by Classroom AI. Read `classroom_ai_access` on each row of `GET /api/staff_list` or under `teacher` in `GET /api/teachers/{id}`. Hide the button when the value is `enabled`. A value of `disabled` means access can be re-enabled, and `none` means Classroom AI confirmed there is no account to disable. A `null` value means EvolvU has no recorded confirmation, including for accounts synced before access tracking was installed. After a manual sync, use `data.access` from the response to update the row immediately.
+
 This first-time provisioning request uses an example course code and password.
 
 ```json

@@ -95,6 +95,9 @@ class ClassroomAiTeacherSync
             if ($pendingOnly && $pending === null) {
                 return null;
             }
+            if (!array_key_exists('classroom_ai_access', $teacher->getAttributes())) {
+                throw new HttpException(503, 'Classroom AI access tracking is not installed for this school.');
+            }
 
             $payload = ['externalTeacherId' => $school . ':' . $teacher->getKey(), 'status' => $status];
             $enable = in_array($status, self::ENABLED_STATUSES, true);
@@ -109,10 +112,11 @@ class ClassroomAiTeacherSync
             if ($enable !== ($result['access'] === 'enabled')) {
                 throw new HttpException(502, 'Classroom AI did not confirm the requested access state.');
             }
+            $teacher->classroom_ai_access = $result['access'];
             if ($pending !== null) {
                 $teacher->classroom_ai_pending_password = null;
-                $teacher->save();
             }
+            $teacher->save();
 
             return $result;
         });
