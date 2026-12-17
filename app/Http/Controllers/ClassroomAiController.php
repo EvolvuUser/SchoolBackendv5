@@ -13,7 +13,7 @@ class ClassroomAiController extends Controller
 {
     public function syncTeacher(Request $request, ClassroomAiTeacherSync $teacherSync, string $teacherId): JsonResponse
     {
-        if (!in_array($request->user('api')?->role_id, ['A', 'M', 'U'], true)) {
+        if (!$teacherSync->canManageTeachers($request->user('api')?->role_id)) {
             return response()->json(['message' => 'School administration access required.'], 403);
         }
 

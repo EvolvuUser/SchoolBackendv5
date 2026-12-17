@@ -4,7 +4,7 @@ The EvolvU backend exchanges Classroom AI client credentials for a bearer token 
 
 ## Server configuration
 
-Set `CLASSROOM_AI_CLIENT_ID` and `CLASSROOM_AI_CLIENT_SECRET` in the server environment. Set `CLASSROOM_AI_SCHOOLS` to the comma-separated short codes of schools enabled for this integration. The API base URL defaults to `https://www.classroom-ai.net/api/v1`. Use `CLASSROOM_AI_BASE_URL` and the matching credentials when targeting a different Classroom AI environment.
+Set `CLASSROOM_AI_CLIENT_ID` and `CLASSROOM_AI_CLIENT_SECRET` in the server environment. In `.env`, put the secret in single quotes so Laravel reads `#` and other special characters as part of the value. Set `CLASSROOM_AI_SCHOOLS` to the comma-separated short codes of schools enabled for this integration. The API base URL defaults to `https://www.classroom-ai.net/api/v1`. Use `CLASSROOM_AI_BASE_URL` and the matching credentials when targeting a different Classroom AI environment.
 
 The route checks that the active school database matches the school in the admin token before sending teacher data. In deployments with a local `ConnectSchoolDatabase.php`, the DEMO branch must compare the school code with `DEMO`. An assignment in that branch sends later school branches to the DEMO database.
 
@@ -12,7 +12,15 @@ The route checks that the active school database matches the school in the admin
 
 Apply the `add_classroom_ai_onboarding_to_teacher_table` migration on each enabled school database. New teacher accounts created by a school admin are marked for automatic sync. Laravel provisions the Classroom AI account once the teacher has a valid profile email and a subject assignment in the academic year being managed. If a sync fails, the next teacher profile or subject allotment save can retry it. Classroom AI reports whether it sent a welcome email.
 
+Use the named Laravel connection when applying this migration from the CLI. For SACS, run the following command.
+
+```sh
+php artisan migrate --database=SACS --path=database/migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php
+```
+
 Call `PUT /api/classroom-ai/teachers/{teacherId}` with the school's EvolvU administrator bearer token and `Accept: application/json`. Use the local `teacher.teacher_id` in the URL. The route supports roles `A`, `M`, and `U`.
+
+To decide whether to show the manual **Sync to Classroom AI** button, call `GET /api/sessionData` with the same bearer token. Show the button when the top-level `can_sync_classroom_ai_teachers` flag is `true`.
 
 This first-time provisioning request uses an example course code and password.
 
