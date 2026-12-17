@@ -178,6 +178,24 @@ class ClassroomAiIntegrationTest extends TestCase
             ->assertExactJson(['message' => 'The teacher email already belongs to another Classroom AI account.']);
     }
 
+    public function test_teacher_validation_errors_distinguish_a_missing_password_from_invalid_profile_data(): void
+    {
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::sequence()
+                ->push(['code' => 'MISSING_REQUIRED_FIELDS', 'message' => 'Password is required on first create.'], 400)
+                ->push(['code' => 'INVALID_PAYLOAD', 'message' => 'Invalid phone: 9876543210'], 400),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Classroom AI requires a setup password for this teacher. Include password in the sync request.']);
+
+        $this->putJson(self::SYNC, ['status' => 'Active', 'password' => 'ExampleOnly!438'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Classroom AI rejected the teacher profile phone. Check the teacher record and retry.']);
+    }
+
     public function test_new_teacher_syncs_after_subject_assignment_and_retries_with_the_same_password(): void
     {
         (require database_path('migrations/2026_12_16_120000_add_classroom_ai_onboarding_to_teacher_table.php'))->up();
