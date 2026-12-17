@@ -46,7 +46,7 @@ class ClassroomAiTeacherSync
             return;
         }
 
-        $teacher->classroom_ai_pending_password = 'Aa1!' . bin2hex(random_bytes(16));
+        $teacher->classroom_ai_pending_password = $this->newSetupPassword();
     }
 
     public function syncPending(?string $school, ?string $academicYear, iterable $teacherIds): void
@@ -103,9 +103,10 @@ class ClassroomAiTeacherSync
 
             $payload = ['externalTeacherId' => $school . ':' . $teacher->getKey(), 'status' => $status];
             $enable = in_array($status, self::ENABLED_STATUSES, true);
+            $firstSync = $enable && in_array($teacher->classroom_ai_access, [null, 'none'], true);
             if ($enable) {
                 $payload += $this->profile($teacher, $academicYear) + $details;
-                if (in_array($teacher->classroom_ai_access, [null, 'none'], true)) {
+                if ($firstSync) {
                     $payload += $this->initialPlanDetails($school, $academicYear, $payload);
                 }
                 if ($pending !== null && !isset($payload['password'])) {
@@ -115,7 +116,8 @@ class ClassroomAiTeacherSync
 
             $result = $this->classroomAi->syncTeacher(
                 $payload,
-                $enable ? fn (?string $field) => $this->planFallback($field, $school, $academicYear, $payload) : null,
+                $enable ? fn (?string $field, array $sent) => $this->planFallback($field, $school, $academicYear, $sent) : null,
+                $firstSync ? fn () => $this->newSetupPassword() : null,
             );
             if ($enable !== ($result['access'] === 'enabled')) {
                 throw new HttpException(502, 'Classroom AI did not confirm the requested access state.');
@@ -128,6 +130,11 @@ class ClassroomAiTeacherSync
 
             return $result;
         });
+    }
+
+    private function newSetupPassword(): string
+    {
+        return 'Aa1!' . bin2hex(random_bytes(16));
     }
 
     private function initialPlanDetails(string $school, string $academicYear, array $payload): array

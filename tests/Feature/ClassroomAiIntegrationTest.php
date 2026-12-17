@@ -184,8 +184,24 @@ class ClassroomAiIntegrationTest extends TestCase
             ->assertExactJson(['message' => 'The teacher email already belongs to another Classroom AI account.']);
     }
 
+    public function test_invalid_vendor_credentials_are_reported_without_sending_teacher_data(): void
+    {
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['code' => 'INVALID_AUTHENTICATION'], 401),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active'])
+            ->assertStatus(502)
+            ->assertExactJson([
+                'message' => 'Classroom AI rejected the backend client credentials. Verify the client ID and secret for the configured Classroom AI environment.',
+            ]);
+
+        Http::assertSentCount(1);
+    }
+
     public function test_teacher_validation_errors_distinguish_a_missing_password_from_invalid_profile_data(): void
     {
+        DB::table('teacher')->where('teacher_id', 7)->update(['classroom_ai_access' => 'disabled']);
         Http::fake([
             self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
             self::URL . '/integration/teachers' => Http::sequence()
@@ -200,6 +216,28 @@ class ClassroomAiIntegrationTest extends TestCase
         $this->putJson(self::SYNC, ['status' => 'Active', 'password' => 'ExampleOnly!438'])
             ->assertUnprocessable()
             ->assertExactJson(['message' => 'Classroom AI rejected the teacher profile phone. Check the teacher record and retry.']);
+    }
+
+    public function test_manual_first_sync_generates_a_password_only_when_classroom_ai_requires_it(): void
+    {
+        $teacher = ['externalTeacherId' => 'DEMO:7', 'teacherId' => 'provider-7', 'access' => 'enabled'];
+        Http::fake([
+            self::URL . '/integration/oauth/token' => Http::response(['access_token' => 'fake-access-token']),
+            self::URL . '/integration/teachers' => Http::sequence()
+                ->push(['code' => 'MISSING_REQUIRED_FIELDS', 'message' => 'Password is required on first create.'], 400)
+                ->push(['success' => true, 'teacher' => $teacher, 'emailSent' => true])
+                ->push(['success' => true, 'teacher' => $teacher]),
+        ]);
+
+        $this->putJson(self::SYNC, ['status' => 'Active'])
+            ->assertOk()->assertJsonPath('data.emailSent', true)->assertJsonMissingPath('data.password');
+        $this->putJson(self::SYNC, ['status' => 'Active'])->assertOk();
+
+        $requests = Http::recorded(fn (Request $request) => $request->url() === self::URL . '/integration/teachers')->pluck(0);
+        $this->assertCount(3, $requests);
+        $this->assertArrayNotHasKey('password', $requests[0]->data());
+        $this->assertMatchesRegularExpression('/^Aa1![a-f0-9]{32}$/', $requests[1]['password']);
+        $this->assertArrayNotHasKey('password', $requests[2]->data());
     }
 
     public function test_plan_date_rejections_identify_omitted_dates(): void
