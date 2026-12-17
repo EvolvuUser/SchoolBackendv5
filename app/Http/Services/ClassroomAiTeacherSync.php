@@ -105,6 +105,9 @@ class ClassroomAiTeacherSync
             $enable = in_array($status, self::ENABLED_STATUSES, true);
             if ($enable) {
                 $payload += $this->profile($teacher, $academicYear) + $details;
+                if (in_array($teacher->classroom_ai_access, [null, 'none'], true)) {
+                    $payload += $this->initialPlanDetails($school, $academicYear, $payload);
+                }
                 if ($pending !== null && !isset($payload['password'])) {
                     $payload['password'] = $pending;
                 }
@@ -127,6 +130,20 @@ class ClassroomAiTeacherSync
         });
     }
 
+    private function initialPlanDetails(string $school, string $academicYear, array $payload): array
+    {
+        $courses = $payload['planCourses'] ?? $this->configuredPlanCourses($school, $payload['grade']);
+        if (!$courses) {
+            return [];
+        }
+
+        $dates = !isset($payload['planStartDate']) && !isset($payload['planEndDate'])
+            ? $this->academicYearPlanDates($academicYear)
+            : [];
+
+        return ['planCourses' => $courses] + $dates;
+    }
+
     private function planFallback(?string $field, string $school, string $academicYear, array $payload): array
     {
         $datesOmitted = !isset($payload['planStartDate']) && !isset($payload['planEndDate']);
@@ -140,12 +157,7 @@ class ClassroomAiTeacherSync
 
         $defaults = [];
         if ($coursesOmitted) {
-            $schoolCourses = config('services.classroom_ai.courses_by_grade', [])[$school] ?? [];
-            $courses = collect($payload['grade'])
-                ->flatMap(static fn ($grade) => (array) ($schoolCourses[$grade] ?? []))
-                ->filter(static fn ($code) => is_string($code) && trim($code) !== '')
-                ->map(static fn (string $code) => trim($code))
-                ->unique()->values()->all();
+            $courses = $this->configuredPlanCourses($school, $payload['grade']);
             if ($courses) {
                 $defaults['planCourses'] = $courses;
             } elseif ($vendorNeedsCourses) {
@@ -159,6 +171,17 @@ class ClassroomAiTeacherSync
         }
 
         return $defaults + $dates;
+    }
+
+    private function configuredPlanCourses(string $school, array $grades): array
+    {
+        $schoolCourses = config('services.classroom_ai.courses_by_grade', [])[$school] ?? [];
+
+        return collect($grades)
+            ->flatMap(static fn ($grade) => (array) ($schoolCourses[$grade] ?? []))
+            ->filter(static fn ($code) => is_string($code) && trim($code) !== '')
+            ->map(static fn (string $code) => trim($code))
+            ->unique()->values()->all();
     }
 
     private function academicYearPlanDates(string $academicYear): array

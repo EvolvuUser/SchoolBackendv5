@@ -97,13 +97,22 @@ class ClassroomAi
             'board' => 'Classroom AI rejected the teacher curriculum board.',
             'plancourses' => isset($teacher['planCourses'])
                 ? 'Classroom AI rejected the selected course codes. Use course codes issued by Classroom AI.'
-                : 'Classroom AI requires course codes for this teacher. Send planCourses or configure the approved course codes for this school and grade.',
+                : $this->missingPlanCoursesMessage($teacher),
             'planstartdate' => $this->planDateValidationMessage($teacher, 'planStartDate'),
             'planenddate' => $this->planDateValidationMessage($teacher, 'planEndDate'),
             default => $response->json('code') === 'MISSING_REQUIRED_FIELDS'
                 ? 'Classroom AI requires additional teacher details. Check the teacher profile, subject allotment, and first-time setup password.'
                 : 'Classroom AI rejected the teacher details. Check the teacher profile, subject allotment, and any selected plan.',
         };
+    }
+
+    private function missingPlanCoursesMessage(array $teacher): string
+    {
+        $school = explode(':', $teacher['externalTeacherId'], 2)[0];
+        $classes = implode(', ', $teacher['grade'] ?? []);
+
+        return "Classroom AI requires course codes for the assigned classes in {$school} ({$classes})."
+            . ' Send planCourses or configure approved course codes for these classes.';
     }
 
     private function planDateValidationMessage(array $teacher, string $field): string
