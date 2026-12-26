@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\ClassroomAiTeacherSync;
 use App\Models\Section;
 use App\Models\Setting;
 use App\Models\User;
@@ -166,7 +167,7 @@ class AuthController extends Controller
         }
     }
 
-    public function getUserDetails(Request $request)
+    public function getUserDetails(Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         $user = $this->authenticateUser();
         if (!$user) {
@@ -178,6 +179,9 @@ class AuthController extends Controller
         return response()->json([
             'user' => $user,
             'custom_claims' => $customClaims,
+            'can_sync_classroom_ai_teachers' => $customClaims->get('impersonation') !== true
+                && $teacherSync->canManageTeachers($user->role_id)
+                && $teacherSync->enabledForSchool($customClaims->get('short_name')),
         ]);
     }
 

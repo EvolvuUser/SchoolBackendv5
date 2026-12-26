@@ -16,6 +16,10 @@ class Teacher extends Model
 
     public $timestamps = false;
 
+    protected $hidden = ['classroom_ai_pending_password'];
+
+    protected $casts = ['classroom_ai_pending_password' => 'encrypted'];
+
     protected $fillable = [
         'employee_id',
         'name',

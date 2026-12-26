@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Services\ClassroomAiTeacherSync;
 use App\Http\Services\SmsService;
 use App\Http\Services\StudentAchievementQuery;
 use App\Http\Services\WhatsAppService;
@@ -2138,7 +2139,7 @@ class AdminController extends Controller
             $globalVariables = App::make('global_variables');
             $parent_app_url = $globalVariables['parent_app_url'];
             $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
-            $stafflist = DB::table('teacher')
+            $stafflist = Teacher::query()
                 ->where('teacher.designation', '!=', 'Caretaker')
                 ->select('teacher.*')
                 ->get();
@@ -2161,6 +2162,7 @@ class AdminController extends Controller
             // Attach classes + fix image URL
             $stafflist = $stafflist->map(function ($staff) use ($classMappings, $codeigniter_app_url) {
                 $concatprojecturl = $codeigniter_app_url . 'uploads/teacher_image/';
+                $staff->classroom_ai_access ??= null;
 
                 // Fix image path
                 $staff->teacher_image_name = $staff->teacher_image_name
@@ -2187,10 +2189,13 @@ class AdminController extends Controller
     {
         try {
             // Find the teacher by ID
-            $teacher = DB::table('teacher')
+            $teacher = Teacher::query()
                 ->where('teacher.teacher_id', $id)
                 ->select('teacher.*')  // or any user fields you need
                 ->first();
+            if ($teacher) {
+                $teacher->classroom_ai_access ??= null;
+            }
             $globalVariables = App::make('global_variables');
             $parent_app_url = $globalVariables['parent_app_url'];
             $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
@@ -2218,7 +2223,7 @@ class AdminController extends Controller
         }
     }
 
-    public function storeStaff(Request $request)
+    public function storeStaff(Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         DB::beginTransaction();  // Start the transaction
 
@@ -2340,7 +2345,7 @@ class AdminController extends Controller
                 }
             }
             $user = $this->authenticateUser();
-            $customClaims = JWTAuth::getPayload()->get('academic_year');
+            $session = JWTAuth::getPayload();
             $settingsData = getSchoolSettingsData();
             $staffUserSuffix = $settingsData->staffuser_suffix;
             $defaultPassword = $settingsData->default_pwd;
@@ -2353,6 +2358,7 @@ class AdminController extends Controller
             $teacher->fill($validatedData);
             $teacher->IsDelete = 'N';
             $teacher->created_by = $user->reg_id;
+            $teacherSync->prepareNewTeacher($teacher, $session->get('short_name'), $validatedData['role'], $user->role_id);
 
             if (!$teacher->save()) {
                 DB::rollBack();  // Rollback the transaction
@@ -2414,6 +2420,7 @@ class AdminController extends Controller
 
             if ($response->successful()) {
                 DB::commit();
+                $teacherSync->syncPending($session->get('short_name'), $session->get('academic_year'), [$teacher->teacher_id]);
 
                 return response()->json([
                     'message' => 'Staff created. Your user id is ' . $user_id . ' and password is ' . $defaultPassword . '.',
@@ -2448,10 +2455,10 @@ class AdminController extends Controller
         }
     }
 
-    public function updateStaff(Request $request, $id)
+    public function updateStaff(Request $request, $id, ClassroomAiTeacherSync $teacherSync)
     {
         $user = $this->authenticateUser();
-        $customClaims = JWTAuth::getPayload()->get('academic_year');
+        $session = JWTAuth::getPayload();
         DB::beginTransaction();  // Start the transaction
 
         try {
@@ -2580,6 +2587,7 @@ class AdminController extends Controller
             }
 
             DB::commit();  // Commit the transaction
+            $teacherSync->syncPending($session->get('short_name'), $session->get('academic_year'), [$teacher->teacher_id]);
 
             return response()->json([
                 'message' => 'Teacher updated successfully!',
@@ -5314,7 +5322,7 @@ class AdminController extends Controller
     }
 
     // Update Subject Allotment base on the selectd Subject_id
-    public function updateSubjectAllotment(Request $request, $subjectId)
+    public function updateSubjectAllotment(Request $request, $subjectId, ClassroomAiTeacherSync $teacherSync)
     {
         $request->validate([
             'teacher_id',
@@ -5337,6 +5345,7 @@ class AdminController extends Controller
         $subjectAllotment->teacher_id = $request->input('teacher_id');
 
         if ($subjectAllotment->save()) {
+            $teacherSync->syncPending($payload->get('short_name'), $academicYr, [$subjectAllotment->teacher_id]);
             return response()->json(['message' => 'Teacher updated successfully'], 200);
         }
 
@@ -5656,7 +5665,7 @@ class AdminController extends Controller
         ]);
     }
 
-    public function updateTeacherAllotment(Request $request, $classId, $sectionId)
+    public function updateTeacherAllotment(Request $request, $classId, $sectionId, ClassroomAiTeacherSync $teacherSync)
     {
         $subjects = $request->input('subjects');  // Expecting an array of subjects with details
         $payload = getTokenPayload($request);
@@ -5759,6 +5768,7 @@ class AdminController extends Controller
             }
 
             DB::commit();
+            $teacherSync->syncPending($payload->get('short_name'), $academicYr, array_column($desiredKeys, 'teacher_id'));
 
             return response()->json([
                 'status' => 'success',
@@ -6087,7 +6097,7 @@ class AdminController extends Controller
     //     return response()->json(['success' => 'Subject allotments updated or created successfully']);
     // }
 
-    public function updateOrCreateSubjectAllotments($class_id, $section_id, Request $request)
+    public function updateOrCreateSubjectAllotments($class_id, $section_id, Request $request, ClassroomAiTeacherSync $teacherSync)
     {
         $payload = getTokenPayload($request);
         if (!$payload) {
@@ -6114,6 +6124,7 @@ class AdminController extends Controller
         $existingSmIds = $existingAllotments->pluck('sm_id')->toArray();
 
         // Iterate through the input subjects and update or create records
+        $teacherIds = [];
         foreach ($subjects as $subjectData) {
             if (!array_key_exists('teacher_id', $subjectData)) {
                 continue;
@@ -6134,8 +6145,10 @@ class AdminController extends Controller
                     'teacher_id' => $subjectData['teacher_id']
                 ]
             );
+            $teacherIds[] = $subjectData['teacher_id'];
         }
 
+        $teacherSync->syncPending($payload->get('short_name'), $academicYr, $teacherIds);
         // Handle extra records in the existing allotments that are not in the input
         $extraSmIds = array_diff($existingSmIds, $inputSmIds);
         // foreach ($extraSmIds as $extraSmId) {
@@ -15543,110 +15556,28 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     : null;
             }
 
-            // $docTypes = [
-            //     '9R',
-            //     'AC',
-            //     'BC',
-            //     'BP',
-            //     'CC',
-            //     'FA',
-            //     'FP',
-            //     'MA',
-            //     'MB',
-            //     'MC',
-            //     'MP',
-            //     'PS',
-            //     'RC',
-            //     'TC',
-            //     'PC'
-            // ];
-
-            // $allowedImageExt = ['gif', 'png', 'jpg', 'jpeg'];
-
-            // $globalVariables = App::make('global_variables');
-            // $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
-
-            // $attachments = [];
-
-            // foreach ($docTypes as $docType) {
-            //     $files = DB::table('admission_upload_detail')
-            //         ->where('form_id', $form_id)
-            //         ->where('doc_type', $docType)
-            //         ->get()
-            //         ->map(function ($file) use ($allowedImageExt, $codeigniter_app_url) {
-            //             $extension = strtolower(pathinfo($file->image_name, PATHINFO_EXTENSION));
-
-            //             return [
-            //                 'id' => $file->id ?? null,
-            //                 'doc_type' => $file->doc_type,
-            //                 'file_name' => $file->image_name,
-            //                 'extension' => $extension,
-            //                 'is_image' => true,
-            //                 'preview_type' => in_array($extension, $allowedImageExt) ? 'image' : 'file',
-            //                 'file_url' => $codeigniter_app_url
-            //                     . 'uploads/admission_form/'
-            //                     . $file->form_id . '/'
-            //                     . $file->image_name,
-            //             ];
-            //         });
-
-            //     $attachments[$docType] = $files;
-            // }
-
             $allowedImageExt = ['gif', 'png', 'jpg', 'jpeg'];
-
-            $globalVariables = App::make('global_variables');
-            $codeigniter_app_url = $globalVariables['codeigniter_app_url'];
-
             $attachments = [];
-
-            // Fetch all uploads for this form_id at once
-            // $files = DB::table('admission_upload_detail')
-            //     ->where('form_id', $form_id)
-            //     ->get();
-
-            // foreach ($files as $file) {
-
-            //     $extension = strtolower(pathinfo($file->image_name, PATHINFO_EXTENSION));
-
-            //     $attachments[$file->doc_type][] = [
-            //         'id' => $file->id ?? null,
-            //         'doc_type' => $file->doc_type,
-            //         'file_name' => $file->image_name,
-            //         'extension' => $extension,
-            //         'is_image' => true,
-            //         'preview_type' => in_array($extension, $allowedImageExt) ? 'image' : 'file',
-            //         'file_url' => $codeigniter_app_url
-            //             . 'uploads/admission_form/'
-            //             . $file->form_id . '/'
-            //             . $file->image_name,
-            //     ];
-            // }
-
             $files = DB::table('admission_upload_detail')
                 ->where('form_id', $form_id)
                 ->get();
 
+            $directory = $files->isNotEmpty() ? $this->admissionFormDirectory($files->first()->form_id) : null;
+
             foreach ($files as $file) {
                 $extension = strtolower(pathinfo($file->image_name, PATHINFO_EXTENSION));
-
-                // Build file path relative to CI3 FCPATH
-                $relativePath = 'uploads/admission_form/' . $file->form_id . '/' . $file->image_name;
+                $isImage = in_array($extension, $allowedImageExt, true);
+                $fileUrl = $directory . rawurlencode($file->image_name);
 
                 $attachments[$file->doc_type][] = [
                     'id' => $file->id ?? null,
                     'doc_type' => $file->doc_type,
                     'file_name' => $file->image_name,
                     'extension' => $extension,
-                    'is_image' => true,
-                    'preview_type' => in_array($extension, $allowedImageExt) ? 'image' : 'file',
-                    'downloadUrl' => $codeigniter_app_url
-                        . 'index.php/Admission/downloadFiles?file='
-                        . urlencode($relativePath),
-                    'file_url' => $codeigniter_app_url
-                        . 'uploads/admission_form/'
-                        . $file->form_id . '/'
-                        . $file->image_name,
+                    'is_image' => $isImage,
+                    'preview_type' => $isImage ? 'image' : 'file',
+                    'downloadUrl' => $fileUrl,
+                    'file_url' => $fileUrl,
                 ];
             }
 
@@ -15667,43 +15598,71 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
         }
     }
 
+    private function admissionFormDirectory(string $formId): string
+    {
+        $baseUrl = rtrim(trim((string) (config('services.admission.base_url') ?: env('ADMISSION_BASE_URL'))), '/');
+        if ($baseUrl === '') {
+            throw new \RuntimeException('ADMISSION_BASE_URL is missing from the server configuration.');
+        }
+
+        $shortName = trim((string) JWTAuth::getPayload()->get('short_name'));
+        if ($shortName === '') {
+            $shortName = trim((string) (getSchoolSettingsData()->short_name ?? ''));
+        }
+        if ($shortName === '') {
+            throw new \RuntimeException('School short name is missing from the token and active school settings.');
+        }
+
+        return $baseUrl . '/storage/' . rawurlencode($shortName)
+            . '/admission_form/' . rawurlencode($formId) . '/';
+    }
+
     public function directFileDownload(Request $request)
     {
         try {
-            $user = $this->authenticateUser();
-            $short_name = JWTAuth::getPayload()->get('short_name');
-            $form_id = $request->query('form_id');
-            $file_name = $request->query('file_name');
-
-            $env = config('app.env');
-            $basePath = '';
-            switch ($short_name) {
-                case 'SACS':
-                    $basePath = rtrim(config('externalapis.SACS_PATH'), '/');
-                    $subPath = ($env == 'dev') ? 'SACSv4test/uploads/admission_form' : 'uploads/admission_form';
-                    break;
-                case 'HSCS':
-                    $basePath = rtrim(config('externalapis.HSCS_PATH'), '/');
-                    $subPath = ($env == 'dev') ? 'test/hscs_test/uploads/admission_form' : 'uploads/admission_form';
-                    break;
-                default:
-                    $basePath = '/home/u333015459/domains/arnolds.evolvu.in/public_html';
-                    $subPath = 'uploads/admission_form';
-                    break;
+            if (!$this->authenticateUser()) {
+                return response()->json(['error' => 'Unauthenticated.'], 401);
             }
 
-            $filePath = $basePath . '/' . $subPath . '/' . $form_id . '/' . $file_name;
-
-            if (File::exists($filePath)) {
-                $mime = File::mimeType($filePath);
-                return response()->file($filePath, [
-                    'Content-Type' => $mime,
-                    'Content-Disposition' => 'inline; filename="' . $file_name . '"'
-                ]);
+            $formId = $request->query('form_id');
+            $fileName = $request->query('file_name');
+            foreach ([$formId, $fileName] as $segment) {
+                if (!is_string($segment) ||
+                        trim($segment) === '' ||
+                        in_array($segment, ['.', '..'], true) ||
+                        preg_match('~[\\\\/\x00-\x1F\x7F]~', $segment)) {
+                    return response()->json(['error' => 'Valid form_id and file_name are required.'], 422);
+                }
             }
-            return response()->json(['error' => 'File not found.'], 404);
-        } catch (Exception $err) {
-            return response()->json(['error' => 'An error occurred: ' . $err->getMessage()], 500);
+
+            $url = $this->admissionFormDirectory($formId) . rawurlencode($fileName);
+            $file = Http::withoutRedirecting()->timeout(30)->withOptions(['stream' => true])->get($url);
+            if ($file->notFound()) {
+                return response()->json(['error' => 'File not found.'], 404);
+            }
+            if (!$file->ok()) {
+                return response()->json(['error' => 'Unable to retrieve admission file.'], 502);
+            }
+
+            $mime = strtolower(trim(explode(';', $file->header('Content-Type'))[0]));
+            $inline = in_array($mime, ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'], true);
+            $stream = $file->resource();
+            return response()->streamDownload(function () use ($stream) {
+                try {
+                    fpassthru($stream);
+                } finally {
+                    fclose($stream);
+                }
+            }, $fileName, [
+                'Content-Type' => $inline ? $mime : 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store',
+            ], $inline ? 'inline' : 'attachment');
+        } catch (\Illuminate\Http\Client\ConnectionException $err) {
+            return response()->json(['error' => 'Admission server unavailable.'], 502);
+        } catch (\Throwable $err) {
+            report($err);
+            return response()->json(['error' => 'Unable to download admission file.'], 500);
         }
     }
 
@@ -16121,6 +16080,68 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
     //     }
     // }
 
+    private function notifyAdmissionParent(object $form, string $event, array $schedule = []): void
+    {
+        try {
+            $school = getSchoolSettingsData();
+            if (($school->whatsapp_integration ?? 'N') !== 'Y' || !isWhatsappMessageEnabled($event)) {
+                return;
+            }
+
+            $phone = null;
+            foreach (['sms_sending_phone_no', 'f_mobile', 'm_mobile'] as $field) {
+                $number = preg_replace('/[\s()-]/', '', (string) ($form->$field ?? ''));
+                if (preg_match('/^\+?[1-9]\d{9,14}$/D', $number)) {
+                    $phone = ltrim($number, '+');
+                    break;
+                }
+            }
+            if (!$phone) {
+                Log::channel('approve_admission')->warning('No valid admission WhatsApp number', [
+                    'form_id' => $form->form_id, 'event' => $event,
+                ]);
+                return;
+            }
+
+            $name = trim(implode(' ', array_filter([$form->first_name, $form->mid_name, $form->last_name])));
+            $application = "{$name} (form {$form->form_id})";
+            $text = match ($event) {
+                'admission_interview' => "The admission interview for {$application} is scheduled for "
+                    . implode(' ', array_filter([
+                        $schedule['date'],
+                        $schedule['from'] ? ($schedule['to'] ? 'from ' : 'at ') . $schedule['from'] : '',
+                        $schedule['to'] ? 'until ' . $schedule['to'] : '',
+                    ])),
+                'admission_verified' => "The admission application for {$application} has been verified",
+                'admission_approved' => "The admission application for {$application} has been approved",
+            };
+            $message = "Dear Parent,\n";
+            $message .= cleanMessageText($text) . ".\n";
+            $message .= "Please check the school application for more details.\n";
+            $message .= '– Evolvu';
+            $result = $this->whatsAppService->sendTextMessage($phone, null, [$message]);
+            $waId = $result['response']['id'] ?? $result['messages'][0]['id'] ?? null;
+            $record = [
+                'wa_id' => $waId,
+                'phone_no' => $phone,
+                'stu_teacher_id' => $form->student_id ?? null,
+                'notice_id' => $form->adm_form_pk,
+                'message_type' => $event,
+                'message' => $message,
+                'created_at' => now(),
+            ];
+            if (!$waId) {
+                $record['status'] = 'failed';
+                $record['sms_sent'] = 'N';
+            }
+            DB::table('redington_webhook_details')->insert($record);
+        } catch (\Throwable $e) {
+            Log::channel('approve_admission')->warning('Admission WhatsApp notification failed', [
+                'form_id' => $form->form_id, 'event' => $event, 'exception' => get_class($e),
+            ]);
+        }
+    }
+
     public function storeInterviewScheduling(Request $request)
     {
         try {
@@ -16171,9 +16192,10 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     ]);
 
                     if (!empty($interview_date)) {
-                        $exists = DB::table('online_adm_interview_schedule')
+                        $previous = DB::table('online_adm_interview_schedule')
                             ->where('form_id', $form_id)
-                            ->exists();
+                            ->first();
+                        $exists = $previous !== null;
 
                         Log::channel('approve_admission')->info('Schedule exists check', [
                             'form_id' => $form_id,
@@ -16214,8 +16236,9 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                                 ->update($data);
                         }
 
-                        DB::table('online_admission_form')
+                        $statusChanged = DB::table('online_admission_form')
                             ->where('form_id', $form_id)
+                            ->where(fn ($q) => $q->whereNull('admission_form_status')->orWhere('admission_form_status', '!=', 'Scheduled'))
                             ->update([
                                 'admission_form_status' => 'Scheduled'
                             ]);
@@ -16243,6 +16266,16 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                             ->first();
 
                         $form_class_id = $formData->class_id;
+
+                        if ($statusChanged || !$previous || $previous->interview_date !== $data['interview_date']
+                            || substr((string) $previous->interview_time_from, 0, 5) !== (string) $interview_time_from
+                            || substr((string) $previous->interview_time_to, 0, 5) !== (string) $interview_time_to) {
+                            $this->notifyAdmissionParent($formData, 'admission_interview', [
+                                'date' => Carbon::parse($data['interview_date'])->format('d M Y'),
+                                'from' => $time_from_12hr,
+                                'to' => $time_to_12hr,
+                            ]);
+                        }
 
                         $textmsg = $this->getEmailBodyByKey('INTERVIEW_SCHEDULING', $form_class_id);
 
@@ -16345,7 +16378,18 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
             // Build query
             $query = DB::table('online_admission_form')
                 ->leftJoin('class', 'class.class_id', '=', 'online_admission_form.class_id')
-                ->select('online_admission_form.*', 'class.name as class_name')
+                ->leftJoin('online_adm_interview_schedule as schedule', function ($join) {
+                    $join
+                        ->on('schedule.form_id', '=', 'online_admission_form.form_id')
+                        ->on('schedule.academic_yr', '=', 'online_admission_form.academic_yr');
+                })
+                ->select(
+                    'online_admission_form.*',
+                    'class.name as class_name',
+                    'schedule.interview_date',
+                    'schedule.interview_time_from',
+                    'schedule.interview_time_to'
+                )
                 ->where('online_admission_form.status', 'S')
                 ->where('online_admission_form.admission_form_status', 'Scheduled')
                 ->where('online_admission_form.academic_yr', $academicYear);
@@ -16359,7 +16403,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
             }
 
             if (!empty($form_id)) {
-                $query->where('form_id', $form_id);
+                $query->where('online_admission_form.form_id', $form_id);
             }
 
             $admissions = $query
@@ -16400,8 +16444,9 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
             DB::beginTransaction();
 
             foreach ($form_ids as $form_id) {
-                DB::table('online_admission_form')
+                $verified = DB::table('online_admission_form')
                     ->where('form_id', $form_id)
+                    ->where(fn ($q) => $q->whereNull('admission_form_status')->orWhere('admission_form_status', '!=', 'Verified'))
                     ->update([
                         'admission_form_status' => 'Verified'
                     ]);
@@ -16411,7 +16456,10 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     ->first();
                 $form_class_id = $formData->class_id;
 
-                $textmsg = $textmsg = $this->getEmailBodyByKey('VERIFICATION_SUCCESSFULL', $form_class_id);
+                if ($verified) {
+                    DB::afterCommit(fn () => $this->notifyAdmissionParent($formData, 'admission_verified'));
+                }
+                $textmsg = $this->getEmailBodyByKey('VERIFICATION_SUCCESSFULL', $form_class_id);
 
                 $emailData = [
                     'subject' => $short_name . '-Admission Details',
@@ -17401,6 +17449,59 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
     //     }
     // }
 
+    private function admissionSiblingParentId(object $application): ?int
+    {
+        $id = trim((string) $application->sibling_student_id);
+        if (($application->sibling ?? null) === 'N' || !ctype_digit($id) || (int) $id <= 0) {
+            return null;
+        }
+
+        return DB::table('student')
+            ->join('parent', 'parent.parent_id', '=', 'student.parent_id')
+            ->where('student.student_id', $id)
+            ->where('parent.parent_id', '>', 0)
+            ->value('parent.parent_id');
+    }
+
+    private function admissionContactParentId(object $application): ?int
+    {
+        $contacts = [$application->f_mobile, $application->f_email, $application->m_emailid, $application->m_mobile];
+        foreach ($contacts as $index => $contact) {
+            $contact = trim((string) $contact);
+            if (in_array(strtolower($contact), ['', 'null', "''", '0'], true)) {
+                continue;
+            }
+
+            $query = DB::table('parent')->where('parent.parent_id', '>', 0);
+            if ($index === 0) {
+                $query->where('parent.f_mobile', $contact);
+            } else {
+                $query
+                    ->join('user_master', 'user_master.reg_id', '=', 'parent.parent_id')
+                    ->where('user_master.role_id', 'P')
+                    ->where('user_master.user_id', $contact);
+            }
+
+            $parentId = $query->value('parent.parent_id');
+            if ($parentId) {
+                return $parentId;
+            }
+        }
+
+        return null;
+    }
+
+    private function approvedAdmissionForm(object $original): object
+    {
+        $form = DB::table('online_admission_form')->where('form_id', $original->form_id)->first();
+        if ($form->admission_form_status === 'Approved' && $form->student_id
+            && ($original->admission_form_status !== 'Approved' || !$original->student_id)) {
+            $this->notifyAdmissionParent($form, 'admission_approved');
+        }
+
+        return $form;
+    }
+
     public function updateApprovalList(Request $request)
     {
         $logger = Log::channel('approve_admission');
@@ -17436,10 +17537,6 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
                     $form_id = $form_ids[$i];
                     $logger->info("Processing form_id: {$form_id} [HSCS]");
-
-                    DB::table('online_admission_form')
-                        ->where('form_id', $form_id)
-                        ->update(['admission_form_status' => 'Approved']);
 
                     $application_data = DB::table('online_admission_form')->where('form_id', $form_id)->first();
                     $sibling_student_id = $application_data->sibling_student_id;
@@ -17479,11 +17576,10 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     $birth_place = $application_data->birth_place;
                     $class_name = DB::table('class')->where('class_id', $class_id)->value('name');
 
-                    if ($sibling_student_id != 0) {
+                    $parent_id = $this->admissionSiblingParentId($application_data);
+                    if ($parent_id !== null) {
                         $logger->info("form_id {$form_id}: sibling path, sibling_student_id={$sibling_student_id}");
 
-                        $parent = DB::table('student')->select('parent_id')->where('student_id', $sibling_student_id)->first();
-                        $parent_id = $parent ? $parent->parent_id : null;
                         $formRecord = DB::table('online_admission_form')->where('form_id', $form_id)->first();
 
                         $student_id_new = null;
@@ -17527,7 +17623,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                         }
 
                         if ($student_id_new) {
-                            DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
+                            DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new, 'admission_form_status' => 'Approved']);
 
                             $password = bcrypt('arnolds');
                             $user_id1 = 'S' . str_pad($student_id_new, 4, '0', STR_PAD_LEFT);
@@ -17553,7 +17649,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
                         $mmail = ($m_emailid != '') ? str_replace("'", '', $m_emailid) : '';
                         $fmail = ($f_email != '') ? str_replace("'", '', $f_email) : '';
-                        $formData = DB::table('online_admission_form')->where('form_id', $form_id)->first();
+                        $formData = $this->approvedAdmissionForm($application_data);
                         $form_class_id = $formData->class_id;
                         $textmsg = $this->getEmailBodyByKey('ADDMISSION_APPROVED', $form_class_id);
                         $emailData = ['subject' => $short_name . ' - ', 'textmsg' => $textmsg];
@@ -17569,19 +17665,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     } else {
                         $logger->info("form_id {$form_id}: non-sibling path [HSCS]");
 
-                        $parent_id = '';
-                        if (!is_null($f_mobile)) {
-                            $parent_id = DB::table('parent')->where('f_mobile', $f_mobile)->value('parent_id');
-                        }
-                        if (empty($parent_id) && $f_email !== null) {
-                            $parent_id = DB::table('user_master')->where('user_id', $f_email)->value('reg_id');
-                        }
-                        if (empty($parent_id) && $m_emailid !== null) {
-                            $parent_id = DB::table('user_master')->where('user_id', $m_emailid)->value('reg_id');
-                        }
-                        if (empty($parent_id) && $m_mobile !== null) {
-                            $parent_id = DB::table('user_master')->where('user_id', $m_mobile)->value('reg_id');
-                        }
+                        $parent_id = $this->admissionContactParentId($application_data);
 
                         $logger->info("form_id {$form_id}: resolved parent_id={$parent_id}");
 
@@ -17698,7 +17782,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                                     }
 
                                     if ($student_id_new) {
-                                        DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
+                                        DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new, 'admission_form_status' => 'Approved']);
 
                                         $password = $passwordCode;
                                         $user_id1 = 'S' . str_pad($student_id_new, 4, '0', STR_PAD_LEFT);
@@ -17724,11 +17808,9 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                                         $logger->error("form_id {$form_id}: student_id_new is null after insert/lookup — student NOT created");
                                     }
 
-                                    DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
-
                                     $mmail = ($m_emailid != '') ? str_replace("'", '', $m_emailid) : '';
                                     $fmail = ($f_email != '') ? str_replace("'", '', $f_email) : '';
-                                    $formData = DB::table('online_admission_form')->where('form_id', $form_ids[$i])->first();
+                                    $formData = $this->approvedAdmissionForm($application_data);
                                     $form_class_id = $formData->class_id;
                                     $textmsg = $this->getEmailBodyByKey('ADDMISSION_APPROVED', $form_class_id);
                                     $emailData = ['subject' => $short_name, 'textmsg' => $textmsg];
@@ -17783,7 +17865,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                             }
 
                             if ($student_id_new) {
-                                DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
+                                DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new, 'admission_form_status' => 'Approved']);
 
                                 $password = bcrypt('arnolds');
                                 $user_id1 = 'S' . str_pad($student_id_new, 4, '0', STR_PAD_LEFT);
@@ -17810,7 +17892,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
                             $mmail = ($m_emailid != '') ? str_replace("'", '', $m_emailid) : '';
                             $fmail = ($f_email != '') ? str_replace("'", '', $f_email) : '';
-                            $formData = DB::table('online_admission_form')->where('form_id', $form_id)->first();
+                            $formData = $this->approvedAdmissionForm($application_data);
                             $form_class_id = $formData->class_id;
                             $textmsg = $this->getEmailBodyByKey('ADDMISSION_APPROVED', $form_class_id);
 
@@ -17841,12 +17923,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     $form_id = $form_ids[$i];
                     $logger->info("Processing form_id: {$form_id} [non-HSCS]");
 
-                    DB::table('online_admission_form')
-                        ->where('form_id', $form_id)
-                        ->update(['admission_form_status' => 'Approved']);
-
                     $application_data = DB::table('online_admission_form')->where('form_id', $form_id)->first();
-                    $sibling_student_id = $application_data->sibling_student_id;
                     $father_name = $application_data->father_name;
                     $f_occupation = $application_data->father_occupation;
                     $f_mobile = $application_data->f_mobile;
@@ -17882,19 +17959,8 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                     $birth_place = $application_data->birth_place;
                     $class_name = DB::table('class')->where('class_id', $class_id)->value('name');
 
-                    $parent_id = '';
-                    if (!is_null($f_mobile)) {
-                        $parent_id = DB::table('parent')->where('f_mobile', $f_mobile)->value('parent_id');
-                    }
-                    if (empty($parent_id) && $f_email !== null) {
-                        $parent_id = DB::table('user_master')->where('user_id', $f_email)->value('reg_id');
-                    }
-                    if (empty($parent_id) && $m_emailid !== null) {
-                        $parent_id = DB::table('user_master')->where('user_id', $m_emailid)->value('reg_id');
-                    }
-                    if (empty($parent_id) && $m_mobile !== null) {
-                        $parent_id = DB::table('user_master')->where('user_id', $m_mobile)->value('reg_id');
-                    }
+                    $parent_id = $this->admissionSiblingParentId($application_data)
+                        ?? $this->admissionContactParentId($application_data);
 
                     $logger->info("form_id {$form_id}: resolved parent_id={$parent_id}");
 
@@ -18012,7 +18078,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                                 }
 
                                 if ($student_id_new) {
-                                    DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
+                                    DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new, 'admission_form_status' => 'Approved']);
 
                                     $password = $passwordCode;
                                     $user_id1 = 'S' . str_pad($student_id_new, 4, '0', STR_PAD_LEFT);
@@ -18028,11 +18094,9 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                                     $logger->error("form_id {$form_id}: student_id_new is null — student NOT created [non-HSCS new parent]");
                                 }
 
-                                DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
-
                                 $mmail = ($m_emailid != '') ? str_replace("'", '', $m_emailid) : '';
                                 $fmail = ($f_email != '') ? str_replace("'", '', $f_email) : '';
-                                $formData = DB::table('online_admission_form')->where('form_id', $form_ids[$i])->first();
+                                $formData = $this->approvedAdmissionForm($application_data);
                                 $form_class_id = $formData->class_id;
                                 $textmsg = $this->getEmailBodyByKey('ADDMISSION_APPROVED', $form_class_id);
                                 $emailData = ['subject' => $short_name, 'textmsg' => $textmsg];
@@ -18087,7 +18151,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                         }
 
                         if ($student_id_new) {
-                            DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new]);
+                            DB::table('online_admission_form')->where('form_id', $form_id)->update(['student_id' => $student_id_new, 'admission_form_status' => 'Approved']);
 
                             $password = bcrypt('arnolds');
                             $user_id1 = 'S' . str_pad($student_id_new, 4, '0', STR_PAD_LEFT);
@@ -18114,7 +18178,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
                         $mmail = ($m_emailid != '') ? str_replace("'", '', $m_emailid) : '';
                         $fmail = ($f_email != '') ? str_replace("'", '', $f_email) : '';
-                        $formData = DB::table('online_admission_form')->where('form_id', $form_id)->first();
+                        $formData = $this->approvedAdmissionForm($application_data);
                         $form_class_id = $formData->class_id;
                         $textmsg = $this->getEmailBodyByKey('ADDMISSION_APPROVED', $form_class_id);
                         $emailData = ['subject' => $short_name . ' - ', 'textmsg' => $textmsg];
@@ -18148,8 +18212,7 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
 
             return response()->json([
                 'status' => false,
-                'errorMessage' => $e->getMessage(),
-                'errorLine' => $e->getLine(),
+                'errorMessage' => 'Unable to approve the application. Please check the admission logs.',
             ], 500);
         }
     }
