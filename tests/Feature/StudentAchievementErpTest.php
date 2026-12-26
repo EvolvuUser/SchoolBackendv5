@@ -53,9 +53,22 @@ class StudentAchievementErpTest extends TestCase
         JWTAuth::shouldReceive('getPayload')->andReturn(collect(['role_id' => $role, 'academic_year' => $year]));
     }
 
-    public function test_class_and_section_are_required_and_student_filter_is_validated(): void
+    public function test_class_and_section_filters_are_independently_optional(): void
     {
-        $this->getJson('/api/student/achievements/erp')
+        $response = $this->getJson('/api/student/achievements/erp')
+            ->assertOk()->assertJsonPath('meta.total', 5)
+            ->assertJsonPath('filters.class_id', null)
+            ->assertJsonPath('filters.section_id', null);
+        $this->assertSame([3, 5, 4, 2, 1], array_column($response->json('data'), 'id'));
+        $this->getJson('/api/student/achievements/erp?class_id=2')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.student_id', 13);
+        $this->getJson('/api/student/achievements/erp?section_id=3')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.student_id', 12);
+    }
+
+    public function test_supplied_filters_are_validated(): void
+    {
+        $this->getJson('/api/student/achievements/erp?class_id=0&section_id=abc')
             ->assertStatus(422)->assertJsonValidationErrors(['class_id', 'section_id']);
         $this->getJson('/api/student/achievements/erp?class_id=1&section_id=2&student_id=abc')
             ->assertStatus(422)->assertJsonValidationErrors(['student_id']);
@@ -66,15 +79,15 @@ class StudentAchievementErpTest extends TestCase
         $response = $this->getJson('/api/student/achievements/erp?class_id=1&section_id=2')
             ->assertOk()->assertJsonPath('meta.total', 3)
             ->assertJsonPath('filters.academic_year', '2026-2027')
-            ->assertJsonPath('data.0.student_name', 'Student 10')
+            ->assertJsonPath('data.0.student_name', 'Student 11')
             ->assertJsonPath('data.0.class_name', 'Class 1')
             ->assertJsonPath('data.0.section_name', 'A')
             ->assertJsonPath('data.0.is_external', true)
             ->assertJsonPath('data.0.is_verified', false)
-            ->assertJsonPath('data.0.files_count', 1)
-            ->assertJsonPath('data.0.files.0.file_url', asset('storage/school/achievements/certificate.pdf'))
-            ->assertJsonPath('data.1.files', []);
-        $this->assertSame([2, 1, 3], array_column($response->json('data'), 'id'));
+            ->assertJsonPath('data.0.files', [])
+            ->assertJsonPath('data.1.files_count', 1)
+            ->assertJsonPath('data.1.files.0.file_url', asset('storage/school/achievements/certificate.pdf'));
+        $this->assertSame([3, 2, 1], array_column($response->json('data'), 'id'));
     }
 
     public function test_optional_student_filter_returns_all_matches_and_empty_results(): void
