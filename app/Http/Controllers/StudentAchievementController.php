@@ -33,8 +33,8 @@ class StudentAchievementController extends Controller
         }
 
         $filters = $req->validate([
-            'class_id' => 'required|integer|min:1',
-            'section_id' => 'required|integer|min:1',
+            'class_id' => 'nullable|integer|min:1',
+            'section_id' => 'nullable|integer|min:1',
             'student_id' => 'nullable|integer|min:1',
             'academic_year' => 'nullable|string|max:11',
         ]);
@@ -51,8 +51,6 @@ class StudentAchievementController extends Controller
             ->join('student as s', 'a.student_id', '=', 's.student_id')
             ->leftJoin('class as c', 's.class_id', '=', 'c.class_id')
             ->leftJoin('section as sec', 's.section_id', '=', 'sec.section_id')
-            ->where('s.class_id', $filters['class_id'])
-            ->where('s.section_id', $filters['section_id'])
             ->where('s.academic_yr', $academicYear)
             ->where('a.academic_year', $academicYear)
             ->select(
@@ -67,14 +65,19 @@ class StudentAchievementController extends Controller
                 'sec.name as section_name'
             );
 
+        if (isset($filters['class_id'])) {
+            $query->where('s.class_id', $filters['class_id']);
+        }
+
+        if (isset($filters['section_id'])) {
+            $query->where('s.section_id', $filters['section_id']);
+        }
+
         if (isset($filters['student_id'])) {
             $query->where('a.student_id', $filters['student_id']);
         }
 
         $achievements = $query
-            ->orderBy('s.class_id')
-            ->orderBy('s.section_id')
-            ->orderBy('s.student_id')
             ->orderByDesc('a.achievement_date')
             ->orderByDesc('a.id')
             ->get();
@@ -106,8 +109,8 @@ class StudentAchievementController extends Controller
         return response()->json([
             'data' => $achievements,
             'filters' => [
-                'class_id' => (int) $filters['class_id'],
-                'section_id' => (int) $filters['section_id'],
+                'class_id' => isset($filters['class_id']) ? (int) $filters['class_id'] : null,
+                'section_id' => isset($filters['section_id']) ? (int) $filters['section_id'] : null,
                 'student_id' => isset($filters['student_id']) ? (int) $filters['student_id'] : null,
                 'academic_year' => $academicYear,
             ],
