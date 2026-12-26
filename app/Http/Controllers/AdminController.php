@@ -16111,11 +16111,14 @@ SELECT t.teacher_id, t.name, t.designation, t.phone,tc.name as category_name, 'L
                         $schedule['date'],
                         $schedule['from'] ? ($schedule['to'] ? 'from ' : 'at ') . $schedule['from'] : '',
                         $schedule['to'] ? 'until ' . $schedule['to'] : '',
-                    ])) . '.',
-                'admission_verified' => "The admission application for {$application} has been verified.",
-                'admission_approved' => "The admission application for {$application} has been approved.",
+                    ])),
+                'admission_verified' => "The admission application for {$application} has been verified",
+                'admission_approved' => "The admission application for {$application} has been approved",
             };
-            $message = "Dear Parent,\n" . $text . "\n" . ($school->institute_name ?? $school->short_name);
+            $message = "Dear Parent,\n";
+            $message .= cleanMessageText($text) . ".\n";
+            $message .= "Please check the school application for more details.\n";
+            $message .= '– Evolvu';
             $result = $this->whatsAppService->sendTextMessage($phone, null, [$message]);
             $waId = $result['response']['id'] ?? $result['messages'][0]['id'] ?? null;
             $record = [
