@@ -66,6 +66,24 @@ class StudentAchievementErpTest extends TestCase
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.student_id', 12);
     }
 
+    public function test_erp_listing_is_limited_to_the_teachers_assignments_for_the_selected_year(): void
+    {
+        $this->seedTeacherAchievementAssignments();
+        $this->token('T', '2026-2027', 7);
+
+        $response = $this->getJson('/api/student/achievements/erp?teacher_id=99')
+            ->assertOk()->assertJsonPath('meta.total', 5);
+        $this->assertSame([3, 5, 4, 2, 1], array_column($response->json('data'), 'id'));
+        $this->getJson('/api/student/achievements/erp?student_id=15')
+            ->assertOk()->assertJsonPath('data', []);
+        $this->getJson('/api/student/achievements/erp?academic_year=2025-2026')
+            ->assertOk()->assertJsonPath('data', []);
+
+        $this->token('T', '2026-2027', 8);
+        $this->getJson('/api/student/achievements/erp')
+            ->assertOk()->assertJsonPath('data', []);
+    }
+
     public function test_supplied_filters_are_validated(): void
     {
         $this->getJson('/api/student/achievements/erp?class_id=0&section_id=abc')

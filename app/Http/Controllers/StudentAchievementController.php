@@ -20,7 +20,7 @@ class StudentAchievementController extends Controller
         }
     }
 
-    public function erpIndex(Request $req)
+    public function erpIndex(Request $req, StudentAchievementQuery $achievementQuery)
     {
         $user = $this->authenticateUser();
         if (!$user) {
@@ -47,11 +47,11 @@ class StudentAchievementController extends Controller
             ], 422);
         }
 
-        $query = DB::table('student_achievements as a')
-            ->join('student as s', 'a.student_id', '=', 's.student_id')
+        $teacherId = $user->role_id === 'T' ? (int) ($user->reg_id ?? 0) : null;
+        $query = $achievementQuery->studentsForYear($academicYear, $teacherId)
+            ->join('student_achievements as a', 'a.student_id', '=', 's.student_id')
             ->leftJoin('class as c', 's.class_id', '=', 'c.class_id')
             ->leftJoin('section as sec', 's.section_id', '=', 'sec.section_id')
-            ->where('s.academic_yr', $academicYear)
             ->where('a.academic_year', $academicYear)
             ->select(
                 'a.*',
